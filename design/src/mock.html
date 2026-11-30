@@ -1,0 +1,674 @@
+<!doctype html>
+<html lang="ru" data-variant="a">
+<head>
+<meta charset="utf-8">
+<title>Lightshot-like — 4 варианта</title>
+<style>
+  :root{
+    --sx:264px; --sy:296px; --sw:660px; --sh:372px;
+    --dim: rgba(6,8,14,.62);
+    --panel: rgba(21,23,30,.93);
+    --panel-border: rgba(255,255,255,.08);
+    --txt: #EAEDF4;
+    --muted: #9AA3B2;
+  }
+  html[data-variant="d"]{ --dim: rgba(10,13,20,.45); }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; padding:0; }
+  body{
+    width:1600px; height:1000px; overflow:hidden;
+    font-family:"Segoe UI","Inter",system-ui,-apple-system,sans-serif;
+    background:#0b0c10; color:#111827; -webkit-font-smoothing:antialiased;
+  }
+  .screen{ position:relative; width:1600px; height:1000px; overflow:hidden; }
+
+  /* ---------------- mock desktop ---------------- */
+  .mock{ position:absolute; inset:0; }
+  .appbar{
+    position:absolute; left:0; top:0; width:1600px; height:52px;
+    background:#fff; border-bottom:1px solid #e6e9f0;
+    display:flex; align-items:center; padding:0 18px; gap:14px;
+  }
+  .dots3{ display:flex; gap:7px; }
+  .dots3 i{ width:11px; height:11px; border-radius:50%; background:#d7dbe4; display:block; }
+  .dots3 i:nth-child(1){ background:#ff5f57; }
+  .dots3 i:nth-child(2){ background:#febc2e; }
+  .dots3 i:nth-child(3){ background:#28c840; }
+  .win-title{ font-size:12.5px; color:#667085; font-weight:600; letter-spacing:.1px; }
+  .search{
+    margin-left:120px; width:360px; height:30px; border-radius:8px;
+    background:#f2f4f9; color:#98a2b3; font-size:12px; display:flex; align-items:center; padding:0 12px;
+  }
+  .avatar{ margin-left:auto; width:28px; height:28px; border-radius:50%;
+    background:linear-gradient(135deg,#7c5cff,#4c8dff); }
+
+  .sidebar{
+    position:absolute; left:0; top:52px; width:232px; height:948px;
+    background:#14161d; padding:16px 12px; color:#9aa3b2;
+  }
+  .nav{ display:flex; align-items:center; gap:10px; height:40px; padding:0 12px;
+    border-radius:9px; font-size:13px; margin-bottom:2px; }
+  .nav .sq{ width:14px; height:14px; border-radius:4px; background:#2a2f3d; }
+  .nav.active{ background:#1f2432; color:#fff; }
+  .nav.active .sq{ background:#5b93ff; }
+  .side-bottom{ position:absolute; left:12px; right:12px; bottom:16px;
+    display:flex; align-items:center; gap:10px; }
+  .avatar-sm{ width:30px; height:30px; border-radius:50%;
+    background:linear-gradient(135deg,#7c5cff,#4c8dff); }
+  .side-user{ font-size:12px; color:#c9d0dc; line-height:1.3; }
+  .side-user em{ font-style:normal; color:#6f7889; font-size:10.5px; }
+
+  .content{ position:absolute; left:232px; top:52px; width:1368px; height:948px; background:#eef1f7; }
+  .crumbs{ position:absolute; left:32px; top:24px; font-size:11.5px; color:#98a2b3; }
+  h1{ position:absolute; left:32px; top:44px; margin:0; font-size:27px; letter-spacing:-.3px; color:#0f172a; font-weight:700; }
+  .sub{ position:absolute; left:32px; top:86px; font-size:12.5px; color:#8b93a3; }
+
+  .kpis{ position:absolute; left:32px; top:126px; display:flex; gap:16px; }
+  .kpi{ width:196px; height:88px; background:#fff; border-radius:12px; padding:12px 14px;
+    box-shadow:0 1px 2px rgba(16,24,40,.05); position:relative; }
+  .k-label{ font-size:11px; color:#98a2b3; }
+  .k-val{ font-size:20px; font-weight:700; color:#0f172a; margin-top:5px; letter-spacing:-.2px; }
+  .k-delta{ position:absolute; right:12px; top:12px; font-size:10.5px; color:#12b76a; font-weight:600; }
+  .kpi:nth-child(3) .k-delta{ color:#f04438; }
+
+  .card{ position:absolute; background:#fff; border-radius:12px;
+    box-shadow:0 1px 2px rgba(16,24,40,.05); }
+  .card-head{ position:absolute; left:20px; right:20px; top:16px; }
+  .card-title{ font-size:14px; font-weight:700; color:#0f172a; }
+  .card-sub{ font-size:11px; color:#98a2b3; margin-top:3px; }
+
+  .chart{ left:32px; top:244px; width:660px; height:372px; }
+  .chart-wrap{ position:absolute; left:20px; right:20px; top:66px; bottom:34px; }
+  .bars{ position:absolute; inset:0; display:flex; align-items:flex-end; gap:9px; }
+  .bar{ flex:1; border-radius:6px 6px 3px 3px;
+    background:linear-gradient(180deg,#8db6ff 0%,#4c8dff 100%); }
+  .axis{ position:absolute; left:20px; right:20px; bottom:12px;
+    display:flex; justify-content:space-between; font-size:10px; color:#98a2b3; }
+
+  .side-card{ left:708px; top:244px; width:628px; height:372px; }
+  .rows{ position:absolute; left:20px; right:20px; top:64px; }
+  .row{ display:flex; align-items:center; gap:12px; height:54px; border-top:1px solid #f0f2f7; }
+  .row:first-child{ border-top:0; }
+  .row .nm{ width:150px; font-size:12px; color:#475467; }
+  .row .track{ flex:1; height:7px; border-radius:4px; background:#f0f2f7; overflow:hidden; }
+  .row .fill{ height:100%; border-radius:4px; background:#4c8dff; }
+  .row .val{ width:70px; text-align:right; font-size:12px; font-weight:600; color:#101828; }
+
+  .lines-card{ left:32px; top:760px; width:1304px; height:180px; }
+  .ln{ position:absolute; left:20px; height:9px; border-radius:5px; background:#f2f4f9; }
+
+  /* ---------------- overlay ---------------- */
+  .dim{ position:absolute; background:var(--dim); z-index:2; }
+  .d-top{ left:0; top:0; width:1600px; height:296px; }
+  .d-bottom{ left:0; top:668px; width:1600px; height:332px; }
+  .d-left{ left:0; top:296px; width:264px; height:372px; }
+  .d-right{ left:924px; top:296px; width:676px; height:372px; }
+
+  .sel{ position:absolute; left:var(--sx); top:var(--sy); width:var(--sw); height:var(--sh); z-index:3; }
+  .size{
+    position:absolute; z-index:4; left:var(--sx); top:calc(var(--sy) - 30px);
+    background:rgba(16,18,25,.92); color:#fff; font-size:11px; font-weight:600;
+    padding:4px 8px; border-radius:6px; letter-spacing:.2px; font-variant-numeric:tabular-nums;
+  }
+
+  /* panels */
+  .panel{
+    position:absolute; z-index:5; display:none; align-items:center;
+    background:var(--panel); border:1px solid var(--panel-border); color:var(--txt);
+    backdrop-filter:blur(16px) saturate(1.15); -webkit-backdrop-filter:blur(16px) saturate(1.15);
+    box-shadow:0 18px 42px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.06);
+  }
+  .ic{ display:grid; place-items:center; color:inherit; }
+  .ic svg{ width:18px; height:18px; display:block; }
+  .btn{ display:grid; place-items:center; border-radius:9px; }
+  .sep{ width:1px; align-self:stretch; background:rgba(255,255,255,.10); margin:7px 6px; }
+
+  /* A — refined lightshot */
+  html[data-variant="a"] .sel{ border:1.5px solid #6EA8FF; }
+  html[data-variant="a"] .size{ display:block; }
+  html[data-variant="a"] .tools-a{ display:flex; }
+  html[data-variant="a"] .acts-a{ display:flex; }
+  html[data-variant="a"] .hint{ display:block; }
+  .tools-a{ left:940px; top:296px; width:46px; padding:6px; border-radius:14px; flex-direction:column; gap:2px; }
+  .tools-a .btn{ width:34px; height:34px; color:#dfe4ee; }
+  .tools-a .btn.active{ background:rgba(91,147,255,.20); color:#A9C7FF; }
+  .acts-a{ left:264px; top:684px; height:44px; padding:0 9px; border-radius:12px; gap:2px; }
+  .acts-a .btn{ width:34px; height:34px; color:#dfe4ee; }
+  .hint{ position:absolute; z-index:5; display:none; left:264px; top:740px;
+    color:rgba(255,255,255,.52); font-size:11px; letter-spacing:.15px; }
+
+  /* B — minimal bottom bar */
+  html[data-variant="b"] .sel{ border:1px solid rgba(255,255,255,.92); }
+  html[data-variant="b"] .size{ display:block; }
+  html[data-variant="b"] .acts-b{ display:flex; }
+  .acts-b{ left:364px; top:684px; width:460px; height:44px; padding:0 8px; border-radius:22px;
+    justify-content:center; gap:2px; }
+  .acts-b .btn{ width:34px; height:34px; color:#dfe4ee; }
+  .acts-b .btn.x{ margin-left:2px; color:#ff9b93; }
+
+  /* B2 — refined compact, 7 icons */
+  html[data-variant="b2"] .sel{ border:1px solid rgba(255,255,255,.92); }
+  html[data-variant="b2"] .size{ display:block; font-size:10px; font-weight:600; padding:3px 7px; top:calc(var(--sy) - 26px); border-radius:5px; }
+  html[data-variant="b2"] .acts-b2{ display:flex; }
+  .acts-b2{ left:470px; top:682px; height:40px; padding:0 6px; border-radius:20px;
+    justify-content:center; gap:1px; }
+  .acts-b2 .btn{ width:30px; height:30px; border-radius:8px; color:#E3E7EF; }
+  .acts-b2 .ic svg{ width:16px; height:16px; stroke-width:1.6; }
+  .acts-b2 .sep{ margin:9px 3px; background:rgba(255,255,255,.09); }
+
+  /* B3 — ultra minimal, 5 icons */
+  html[data-variant="b3"] .sel{ border:1px solid rgba(255,255,255,.92); }
+  html[data-variant="b3"] .size{ display:block; font-size:10px; font-weight:600; padding:3px 7px; top:calc(var(--sy) - 26px); border-radius:5px; }
+  html[data-variant="b3"] .acts-b3{ display:flex; }
+  .acts-b3{ left:509px; top:682px; height:40px; padding:0 6px; border-radius:20px;
+    justify-content:center; gap:1px; }
+  .acts-b3 .btn{ width:30px; height:30px; border-radius:8px; color:#E3E7EF; }
+  .acts-b3 .ic svg{ width:16px; height:16px; stroke-width:1.6; }
+  .acts-b3 .sep{ margin:9px 3px; background:rgba(255,255,255,.09); }
+
+  /* B4 — B3 + save, 34 px */
+  html[data-variant="b4"] .sel{ border:1px solid rgba(255,255,255,.92); }
+  html[data-variant="b4"] .size{ display:block; font-size:10px; font-weight:600; padding:3px 7px; top:calc(var(--sy) - 26px); border-radius:5px; }
+  html[data-variant="b4"] .acts-b4{ display:flex; }
+  .acts-b4{ left:504px; top:686px; height:34px; padding:0 5px; border-radius:17px;
+    justify-content:center; gap:0; }
+  .acts-b4 .btn{ width:26px; height:26px; border-radius:7px; color:#E3E7EF; }
+  .acts-b4 .ic svg{ width:14px; height:14px; stroke-width:1.55; }
+  .acts-b4 .sep{ margin:7px 3px; background:rgba(255,255,255,.09); }
+
+  /* B5 — same, 30 px */
+  html[data-variant="b5"] .sel{ border:1px solid rgba(255,255,255,.92); }
+  html[data-variant="b5"] .size{ display:block; font-size:9.5px; font-weight:600; padding:2px 6px; top:calc(var(--sy) - 24px); border-radius:5px; }
+  html[data-variant="b5"] .acts-b5{ display:flex; }
+  .acts-b5{ left:516px; top:690px; height:30px; padding:0 4px; border-radius:15px;
+    justify-content:center; gap:0; }
+  .acts-b5 .btn{ width:23px; height:23px; border-radius:6px; color:#E3E7EF; }
+  .acts-b5 .ic svg{ width:12.5px; height:12.5px; stroke-width:1.5; }
+  .acts-b5 .sep{ margin:6px 2px; background:rgba(255,255,255,.09); }
+
+  /* B6 — B2 + rect = 8 icons, 34 px */
+  html[data-variant="b6"] .sel{ border:1px solid rgba(255,255,255,.92); }
+  html[data-variant="b6"] .size{ display:block; font-size:10px; font-weight:600; padding:3px 7px; top:calc(var(--sy) - 26px); border-radius:5px; }
+  html[data-variant="b6"] .acts-b6{ display:flex; }
+  .acts-b6{ left:478px; top:686px; height:34px; padding:0 5px; border-radius:17px;
+    justify-content:center; gap:0; }
+  .acts-b6 .btn{ width:26px; height:26px; border-radius:7px; color:#E3E7EF; }
+  .acts-b6 .ic svg{ width:14px; height:14px; stroke-width:1.55; }
+  .acts-b6 .sep{ margin:7px 3px; background:rgba(255,255,255,.09); }
+
+  /* B7 — B2 + rect = 8 icons, 30 px */
+  html[data-variant="b7"] .sel{ border:1px solid rgba(255,255,255,.92); }
+  html[data-variant="b7"] .size{ display:block; font-size:9.5px; font-weight:600; padding:2px 6px; top:calc(var(--sy) - 24px); border-radius:5px; }
+  html[data-variant="b7"] .acts-b7{ display:flex; }
+  .acts-b7{ left:493px; top:690px; height:30px; padding:0 4px; border-radius:15px;
+    justify-content:center; gap:0; }
+  .acts-b7 .btn{ width:23px; height:23px; border-radius:6px; color:#E3E7EF; }
+  .acts-b7 .ic svg{ width:12.5px; height:12.5px; stroke-width:1.5; }
+  .acts-b7 .sep{ margin:6px 2px; background:rgba(255,255,255,.09); }
+
+  /* order previews — 34px, 8 icons */
+  html[data-variant="b8"] .sel, html[data-variant="b9"] .sel, html[data-variant="b10"] .sel{ border:1px solid rgba(255,255,255,.92); }
+  html[data-variant="b8"] .size, html[data-variant="b9"] .size, html[data-variant="b10"] .size{ display:block; font-size:10px; font-weight:600; padding:3px 7px; top:calc(var(--sy) - 26px); border-radius:5px; }
+  .o{ left:478px; top:686px; height:34px; padding:0 5px; border-radius:17px; justify-content:center; gap:0; }
+  .o .btn{ width:26px; height:26px; border-radius:7px; color:#E3E7EF; }
+  .o .ic svg{ width:14px; height:14px; stroke-width:1.55; }
+  .o .sep{ margin:7px 3px; background:rgba(255,255,255,.09); }
+  html[data-variant="b8"] .o1{ display:flex; }
+  html[data-variant="b9"] .o2{ display:flex; }
+  html[data-variant="b10"] .o3{ display:flex; }
+
+  /* B11 — final: no panel border, no separators, airy spacing */
+  html[data-variant="b11"] .sel{ border:1px solid rgba(255,255,255,.6); }
+  html[data-variant="b11"] .size{ display:block; font-size:10px; font-weight:600; padding:3px 7px; top:calc(var(--sy) - 26px); border-radius:5px; }
+  html[data-variant="b11"] .acts-b11{ display:flex; }
+  .acts-b11{ left:648px; top:674px; height:34px; padding:0 6px; border-radius:17px;
+    justify-content:center; gap:8px; background:rgba(21,23,30,.93); border:none;
+    box-shadow:0 12px 30px rgba(0,0,0,.42); }
+  .acts-b11 .btn{ width:26px; height:26px; border-radius:7px; color:#F0F3F8; }
+  .acts-b11 .ic svg{ width:14px; height:14px; stroke-width:2.0; }
+
+  /* B12 — with color swatch + open palette */
+  html[data-variant="b12"] .sel{ border:1px solid rgba(255,255,255,.6); }
+  html[data-variant="b12"] .size{ display:block; font-size:10px; font-weight:600; padding:3px 7px; top:calc(var(--sy) - 26px); border-radius:5px; }
+  html[data-variant="b12"] .acts-b12{ display:flex; }
+  .acts-b12{ left:614px; top:674px; height:34px; padding:0 6px; border-radius:17px;
+    justify-content:center; gap:8px; background:rgba(21,23,30,.93); border:none;
+    box-shadow:0 12px 30px rgba(0,0,0,.42); }
+  .acts-b12 .btn{ width:26px; height:26px; border-radius:7px; color:#F0F3F8; }
+  .acts-b12 .ic svg{ width:14px; height:14px; stroke-width:2.0; }
+  .color-dot{ width:18px; height:18px; border-radius:5px; background:#E11D1D;
+    box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.28), 0 0 0 1px rgba(0,0,0,.35); }
+  .palette{ position:absolute; z-index:6; display:none; left:758px; top:591px;
+    width:166px; padding:9px; border-radius:13px; background:rgba(21,23,30,.96);
+    box-shadow:0 18px 40px rgba(0,0,0,.5); grid-template-columns:repeat(5, 24px);
+    gap:7px; justify-content:center; }
+  html[data-variant="b12"] .palette{ display:grid; }
+
+  /* B14 — final, palette closed */
+  html[data-variant="b14"] .sel{ border:1px solid rgba(255,255,255,.6); }
+  html[data-variant="b14"] .size{ display:block; font-size:10px; font-weight:600; padding:3px 7px; top:calc(var(--sy) - 26px); border-radius:5px; }
+  html[data-variant="b14"] .acts-b12{ display:flex; }
+
+  /* B15 — rectangle tool shape variants (right-click) */
+  html[data-variant="b15"] .sel{ border:1px solid rgba(255,255,255,.6); }
+  html[data-variant="b15"] .size{ display:block; font-size:10px; font-weight:600; padding:3px 7px; top:calc(var(--sy) - 26px); border-radius:5px; }
+  html[data-variant="b15"] .acts-b12{ display:flex; }
+  html[data-variant="b15"] .acts-b12 .btn:nth-child(3){ background:rgba(255,255,255,.10); }
+  html[data-variant="b15"] .shapes{ display:flex; }
+  .shapes{ position:absolute; z-index:6; display:none; left:650px; top:632px; height:34px;
+    padding:0 6px; gap:6px; border-radius:17px; background:#15161E; align-items:center;
+    box-shadow:0 12px 30px rgba(0,0,0,.42); }
+  .shapes .btn{ width:26px; height:26px; border-radius:7px; display:grid; place-items:center; color:#F0F3F8; }
+  .shapes .btn svg{ width:14px; height:14px; display:block; }
+  .shapes .btn.on{ background:rgba(255,255,255,.10); }
+
+  /* B16 — pencil thickness variations */
+  html[data-variant="b16"] .sel{ border:1px solid rgba(255,255,255,.6); }
+  html[data-variant="b16"] .size{ display:block; font-size:10px; font-weight:600; padding:3px 7px; top:calc(var(--sy) - 26px); border-radius:5px; }
+  html[data-variant="b16"] .acts-b12{ display:flex; }
+  html[data-variant="b16"] .acts-b12 .btn:nth-child(2){ background:rgba(255,255,255,.10); }
+  html[data-variant="b16"] .thick{ display:flex; }
+  .thick{ position:absolute; z-index:6; display:none; left:616px; top:632px; height:34px;
+    padding:0 6px; gap:6px; border-radius:17px; background:#15161E; align-items:center;
+    box-shadow:0 12px 30px rgba(0,0,0,.42); }
+  .thick .btn{ width:26px; height:26px; border-radius:7px; display:grid; place-items:center; color:#F0F3F8; }
+  .thick .btn svg{ width:18px; height:18px; display:block; }
+  .thick .btn.on{ background:rgba(255,255,255,.10); }
+  .palette i{ width:24px; height:24px; border-radius:7px; display:block;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); }
+  .palette i.on{ box-shadow: inset 0 0 0 1px rgba(255,255,255,.14), 0 0 0 2px #fff, 0 0 0 4px rgba(255,255,255,.18); }
+
+  /* B13 — dots menu */
+  html[data-variant="b13"] .sel{ border:1px solid rgba(255,255,255,.6); }
+  html[data-variant="b13"] .size{ display:block; font-size:10px; font-weight:600; padding:3px 7px; top:calc(var(--sy) - 26px); border-radius:5px; }
+  html[data-variant="b13"] .acts-b12{ display:flex; }
+  .menu{ position:absolute; z-index:6; display:none; left:700px; top:484px; width:224px;
+    padding:6px; border-radius:13px; background:#15161e;
+    box-shadow:0 18px 40px rgba(0,0,0,.5); }
+  html[data-variant="b13"] .menu{ display:block; }
+  .mi{ display:flex; align-items:center; gap:10px; height:34px; padding:0 10px;
+    border-radius:8px; color:#E3E7EF; font-size:12.5px; }
+  .mi .mic svg{ width:16px; height:16px; display:block; }
+  .mi .key{ margin-left:auto; font-size:11px; color:#8B93A3; }
+
+  /* C — glass capsule */
+  html[data-variant="c"] .sel{ border:2px solid #8B6CFF; box-shadow:0 0 0 6px rgba(139,108,255,.16); }
+  html[data-variant="c"] .acts-c{ display:flex; }
+  .acts-c{ left:700px; top:308px; width:224px; height:42px; padding:0 7px; border-radius:21px;
+    background:rgba(18,20,28,.62); border:1px solid rgba(255,255,255,.22);
+    backdrop-filter:blur(18px) saturate(1.5); -webkit-backdrop-filter:blur(18px) saturate(1.5);
+    box-shadow:0 12px 30px rgba(0,0,0,.32); justify-content:space-between; }
+  .acts-c .btn{ width:36px; height:36px; color:#fff; }
+  .size-c{ display:none; }
+  html[data-variant="c"] .size{ display:none; }
+  html[data-variant="c"] .size-c{ display:block; left:calc(var(--sx) + var(--sw) - 92px);
+    top:calc(var(--sy) + var(--sh) - 34px); background:rgba(18,20,28,.72); }
+
+  /* D — light airy */
+  html[data-variant="d"] .sel{ border:2px solid #2563EB; }
+  html[data-variant="d"] .size{ display:block; background:#fff; color:#0f172a;
+    box-shadow:0 6px 18px rgba(16,24,40,.16); }
+  html[data-variant="d"] .acts-d{ display:flex; }
+  .acts-d{ left:344px; top:690px; width:500px; height:54px; padding:0 8px; border-radius:16px;
+    background:#fff; border:none; color:#344054;
+    box-shadow:0 14px 36px rgba(16,24,40,.18), 0 2px 6px rgba(16,24,40,.10); gap:2px; }
+  .acts-d .btn{ width:38px; height:38px; color:#475467; }
+  .acts-d .btn:hover{ background:#f3f5f9; }
+  .acts-d .sep{ background:#e9edf3; }
+  .acts-d .primary{ background:#2563EB; color:#fff; height:38px; padding:0 14px; border-radius:10px;
+    display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; margin-left:2px; }
+  .acts-d .primary svg{ width:16px; height:16px; }
+</style>
+</head>
+<body>
+<div class="screen">
+
+  <!-- ============ mock desktop ============ -->
+  <div class="mock">
+    <div class="appbar">
+      <div class="dots3"><i></i><i></i><i></i></div>
+      <div class="win-title">Haystack — Analytics</div>
+      <div class="search">Поиск по проекту…</div>
+      <div class="avatar"></div>
+    </div>
+
+    <div class="sidebar">
+      <div class="nav active"><span class="sq"></span>Обзор</div>
+      <div class="nav"><span class="sq"></span>Аналитика</div>
+      <div class="nav"><span class="sq"></span>Отчёты</div>
+      <div class="nav"><span class="sq"></span>Клиенты</div>
+      <div class="nav"><span class="sq"></span>Настройки</div>
+      <div class="side-bottom">
+        <div class="avatar-sm"></div>
+        <div class="side-user">Владислав<br><em>pro plan</em></div>
+      </div>
+    </div>
+
+    <div class="content">
+      <div class="crumbs">Главная / Аналитика</div>
+      <h1>Аналитика продаж</h1>
+      <div class="sub">Ноябрь 2026 · обновлено 2 минуты назад</div>
+
+      <div class="kpis">
+        <div class="kpi"><div class="k-label">Выручка</div><div class="k-val">4,28 млн ₽</div><div class="k-delta">+12,4%</div></div>
+        <div class="kpi"><div class="k-label">Заказы</div><div class="k-val">12 480</div><div class="k-delta">+4,1%</div></div>
+        <div class="kpi"><div class="k-label">Конверсия</div><div class="k-val">3,9%</div><div class="k-delta">−0,3%</div></div>
+      </div>
+
+      <div class="card chart">
+        <div class="card-head">
+          <div class="card-title">Выручка по дням</div>
+          <div class="card-sub">1–30 ноября</div>
+        </div>
+        <div class="chart-wrap">
+          <div class="bars" id="bars"></div>
+        </div>
+        <div class="axis"><span>1</span><span>5</span><span>10</span><span>15</span><span>20</span><span>25</span><span>30</span></div>
+      </div>
+
+      <div class="card side-card">
+        <div class="card-head"><div class="card-title">Топ категории</div><div class="card-sub">доля выручки</div></div>
+        <div class="rows">
+          <div class="row"><div class="nm">Электроника</div><div class="track"><div class="fill" style="width:92%"></div></div><div class="val">42%</div></div>
+          <div class="row"><div class="nm">Одежда</div><div class="track"><div class="fill" style="width:64%"></div></div><div class="val">27%</div></div>
+          <div class="row"><div class="nm">Дом и сад</div><div class="track"><div class="fill" style="width:44%"></div></div><div class="val">18%</div></div>
+          <div class="row"><div class="nm">Прочее</div><div class="track"><div class="fill" style="width:31%"></div></div><div class="val">13%</div></div>
+        </div>
+      </div>
+
+      <div class="card lines-card">
+        <div class="card-head"><div class="card-title">Последние операции</div></div>
+        <div class="ln" style="top:70px; width:600px;"></div>
+        <div class="ln" style="top:92px; width:820px;"></div>
+        <div class="ln" style="top:114px; width:700px;"></div>
+        <div class="ln" style="top:136px; width:760px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ overlay ============ -->
+  <div class="dim d-top"></div>
+  <div class="dim d-bottom"></div>
+  <div class="dim d-left"></div>
+  <div class="dim d-right"></div>
+
+  <div class="sel"></div>
+  <div class="size">660 × 372</div>
+  <div class="size size-c">660 × 372</div>
+
+  <!-- A -->
+  <div class="panel tools-a">
+    <span class="btn active" data-icon="pen"></span>
+    <span class="btn" data-icon="line"></span>
+    <span class="btn" data-icon="arrow"></span>
+    <span class="btn" data-icon="rect"></span>
+    <span class="btn" data-icon="text"></span>
+    <span class="btn" data-icon="marker"></span>
+    <span class="sep" style="height:1px; align-self:auto; margin:4px 8px;"></span>
+    <span class="btn" data-icon="undo"></span>
+  </div>
+  <div class="panel acts-a">
+    <span class="btn" data-icon="copy"></span>
+    <span class="btn" data-icon="cloud"></span>
+    <span class="btn" data-icon="link"></span>
+    <span class="btn" data-icon="save"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="close"></span>
+  </div>
+  <div class="hint">Enter — копировать&nbsp;&nbsp;·&nbsp;&nbsp;Ctrl+S — сохранить&nbsp;&nbsp;·&nbsp;&nbsp;Esc — отмена</div>
+
+  <!-- B -->
+  <div class="panel acts-b">
+    <span class="btn" data-icon="copy"></span>
+    <span class="btn" data-icon="save"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="pen"></span>
+    <span class="btn" data-icon="arrow"></span>
+    <span class="btn" data-icon="text"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="dots"></span>
+    <span class="btn x" data-icon="close"></span>
+  </div>
+
+  <!-- B2: 7 icons -->
+  <div class="panel acts-b2">
+    <span class="btn" data-icon="copy"></span>
+    <span class="btn" data-icon="save"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="pen"></span>
+    <span class="btn" data-icon="arrow"></span>
+    <span class="btn" data-icon="text"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="dots"></span>
+    <span class="btn" data-icon="close"></span>
+  </div>
+
+  <!-- B3: 5 icons -->
+  <div class="panel acts-b3">
+    <span class="btn" data-icon="copy"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="pen"></span>
+    <span class="btn" data-icon="text"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="dots"></span>
+    <span class="btn" data-icon="close"></span>
+  </div>
+
+  <!-- B4: 34px, 6 icons (B3 + save) -->
+  <div class="panel acts-b4">
+    <span class="btn" data-icon="copy"></span>
+    <span class="btn" data-icon="save"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="pen"></span>
+    <span class="btn" data-icon="text"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="dots"></span>
+    <span class="btn" data-icon="close"></span>
+  </div>
+
+  <!-- B5: 30px, 6 icons -->
+  <div class="panel acts-b5">
+    <span class="btn" data-icon="copy"></span>
+    <span class="btn" data-icon="save"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="pen"></span>
+    <span class="btn" data-icon="text"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="dots"></span>
+    <span class="btn" data-icon="close"></span>
+  </div>
+
+  <!-- B6: 34px, 8 icons (B2 + rect) -->
+  <div class="panel acts-b6">
+    <span class="btn" data-icon="copy"></span>
+    <span class="btn" data-icon="save"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="pen"></span>
+    <span class="btn" data-icon="arrow"></span>
+    <span class="btn" data-icon="rect"></span>
+    <span class="btn" data-icon="text"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="dots"></span>
+    <span class="btn" data-icon="close"></span>
+  </div>
+
+  <!-- B7: 30px, 8 icons -->
+  <div class="panel acts-b7">
+    <span class="btn" data-icon="copy"></span>
+    <span class="btn" data-icon="save"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="pen"></span>
+    <span class="btn" data-icon="arrow"></span>
+    <span class="btn" data-icon="rect"></span>
+    <span class="btn" data-icon="text"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="dots"></span>
+    <span class="btn" data-icon="close"></span>
+  </div>
+
+  <!-- order previews -->
+  <div class="panel o o1">
+    <span class="btn" data-icon="pen"></span>
+    <span class="btn" data-icon="arrow"></span>
+    <span class="btn" data-icon="rect"></span>
+    <span class="btn" data-icon="text"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="copy"></span>
+    <span class="btn" data-icon="save"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="dots"></span>
+    <span class="btn" data-icon="close"></span>
+  </div>
+  <div class="panel o o2">
+    <span class="btn" data-icon="copy"></span>
+    <span class="btn" data-icon="save"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="pen"></span>
+    <span class="btn" data-icon="arrow"></span>
+    <span class="btn" data-icon="rect"></span>
+    <span class="btn" data-icon="text"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="dots"></span>
+    <span class="btn" data-icon="close"></span>
+  </div>
+  <div class="panel o o3">
+    <span class="btn" data-icon="pen"></span>
+    <span class="btn" data-icon="arrow"></span>
+    <span class="btn" data-icon="rect"></span>
+    <span class="btn" data-icon="text"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="dots"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="copy"></span>
+    <span class="btn" data-icon="save"></span>
+    <span class="btn" data-icon="close"></span>
+  </div>
+
+  <!-- B11: no border, no separators, airy -->
+  <div class="panel acts-b11">
+    <span class="btn" data-icon="arrow"></span>
+    <span class="btn" data-icon="pen"></span>
+    <span class="btn" data-icon="rect"></span>
+    <span class="btn" data-icon="text"></span>
+    <span class="btn" data-icon="undo"></span>
+    <span class="btn" data-icon="save"></span>
+    <span class="btn" data-icon="copy"></span>
+    <span class="btn" data-icon="close"></span>
+  </div>
+
+  <!-- B12: color swatch + palette -->
+  <div class="palette">
+    <i style="background:#ffffff"></i>
+    <i class="on" style="background:#E11D1D"></i>
+    <i style="background:#FF8A00"></i>
+    <i style="background:#FFE000"></i>
+    <i style="background:#22C55E"></i>
+    <i style="background:#2F86FF"></i>
+    <i style="background:#9B5CFF"></i>
+    <i style="background:#7A4E24"></i>
+    <i style="background:#9CA3AF"></i>
+    <i style="background:#141821"></i>
+  </div>
+  <div class="panel acts-b12">
+    <span class="btn" data-icon="arrow"></span>
+    <span class="btn" data-icon="pen"></span>
+    <span class="btn" data-icon="rect"></span>
+    <span class="btn" data-icon="text"></span>
+    <span class="btn" title="Цвет"><span class="color-dot"></span></span>
+    <span class="btn" data-icon="undo"></span>
+    <span class="btn" data-icon="save"></span>
+    <span class="btn" data-icon="copy"></span>
+    <span class="btn" data-icon="close"></span>
+  </div>
+
+  <!-- B13: dots menu -->
+  <div class="menu">
+    <div class="mi"><span class="mic" data-icon="monitor"></span>Весь экран</div>
+    <div class="mi"><span class="mic" data-icon="clock"></span>Таймер: 3 с</div>
+    <div class="mi"><span class="mic" data-icon="folder"></span>Папка сохранений</div>
+    <div class="mi"><span class="mic" data-icon="gear"></span>Настройки</div>
+    <div class="mi"><span class="mic" data-icon="undo"></span>Отменить действие</div>
+  </div>
+
+  <!-- B15: rectangle tool shape variants -->
+  <div class="panel shapes">
+    <span class="btn on" data-icon="rect"></span>
+    <span class="btn" data-icon="circle"></span>
+    <span class="btn" data-icon="squircle"></span>
+  </div>
+
+  <!-- B16: pencil thickness -->
+  <div class="panel thick">
+    <span class="btn" data-icon="lineThin"></span>
+    <span class="btn on" data-icon="lineMed"></span>
+    <span class="btn" data-icon="lineThick"></span>
+  </div>
+
+  <!-- C -->
+  <div class="panel acts-c">
+    <span class="btn" data-icon="share"></span>
+    <span class="btn" data-icon="pen"></span>
+    <span class="btn" data-icon="text"></span>
+    <span class="btn" data-icon="dots"></span>
+    <span class="btn" data-icon="close"></span>
+  </div>
+
+  <!-- D -->
+  <div class="panel acts-d">
+    <span class="btn" data-icon="pen"></span>
+    <span class="btn" data-icon="arrow"></span>
+    <span class="btn" data-icon="rect"></span>
+    <span class="btn" data-icon="text"></span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="save"></span>
+    <span class="primary"><span data-icon="copy" style="display:grid;place-items:center"></span>Копировать</span>
+    <span class="sep"></span>
+    <span class="btn" data-icon="close"></span>
+  </div>
+
+</div>
+
+<script>
+  const ICONS = {
+    pen:    '<path d="M4 20l4.2-1 10.4-10.4-3.2-3.2L5 15.8 4 20z"/><path d="M13.6 6.2l4.2 4.2"/>',
+    line:   '<path d="M5 19L19 5"/>',
+    arrow:  '<path d="M5 19L19 5"/><path d="M11 5h8v8"/>',
+    rect:   '<rect x="4.5" y="6" width="15" height="12" rx="2.5"/>',
+    text:   '<path d="M5 6.5h14"/><path d="M12 6.5V19"/>',
+    marker: '<path d="M8 17l7.5-7.5 3 3L11 20H8v-3z"/><path d="M15.5 9.5l2-2 3 3-2 2"/>',
+    undo:   '<path d="M8.5 14.5L4 10l4.5-4.5"/><path d="M4 10h9.5a5.5 5.5 0 010 11H10"/>',
+    copy:   '<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5.5 15V6.5A2.5 2.5 0 018 4h8"/>',
+    cloud:  '<path d="M7 18h9.5a3.5 3.5 0 00.4-7A5.5 5.5 0 006.3 10 3.8 3.8 0 007 18z"/><path d="M12 15.5v-5"/><path d="M9.8 12.6L12 10.4l2.2 2.2"/>',
+    link:   '<path d="M10.5 13.5a4 4 0 005.7 0l2.3-2.3a4 4 0 00-5.7-5.7l-1.2 1.2"/><path d="M13.5 10.5a4 4 0 00-5.7 0l-2.3 2.3a4 4 0 005.7 5.7l1.2-1.2"/>',
+    save:   '<path d="M12 4v10"/><path d="M8 10.5l4 4 4-4"/><path d="M5 17.5v1A2.5 2.5 0 007.5 21h9a2.5 2.5 0 002.5-2.5v-1"/>',
+    close:  '<path d="M6 6l12 12"/><path d="M18 6L6 18"/>',
+    circle: '<circle cx="12" cy="12" r="8"/>',
+    squircle:'<rect x="4.5" y="4.5" width="15" height="15" rx="5.5"/>',
+    lineThin:'<path d="M6 18L18 6" style="stroke-width:1.4"/>',
+    lineMed: '<path d="M6 18L18 6" style="stroke-width:2.8"/>',
+    lineThick:'<path d="M6 18L18 6" style="stroke-width:4.4"/>',
+    dots:   '<circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/>',
+    share:  '<circle cx="6" cy="12" r="2.2"/><circle cx="17" cy="6.5" r="2.2"/><circle cx="17" cy="17.5" r="2.2"/><path d="M8 11l7-3.2"/><path d="M8 13l7 3.2"/>',
+    monitor:'<rect x="3.5" y="5" width="17" height="12" rx="2"/><path d="M9 20h6"/><path d="M12 17v3"/>',
+    clock:  '<circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 2"/>',
+    folder: '<path d="M4 7.5A2.5 2.5 0 016.5 5H10l2 2.5h5.5A2.5 2.5 0 0120 10v7a2 2 0 01-2 2H6a2 2 0 01-2-2V7.5z"/>',
+    gear:   '<path d="M4 7h9"/><path d="M18 7h2"/><circle cx="15.5" cy="7" r="2"/><path d="M4 17h2"/><path d="M11 17h9"/><circle cx="8.5" cy="17" r="2"/>',
+    power:  '<path d="M12 3.5v8.5"/><path d="M6.8 6.8a7.5 7.5 0 1010.4 0"/>'
+  };
+
+  document.querySelectorAll('[data-icon]').forEach(el => {
+    const name = el.dataset.icon;
+    const fill = name === 'dots' ? 'currentColor' : 'none';
+    el.innerHTML = '<svg viewBox="0 0 24 24" fill="' + fill + '" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (ICONS[name] || '') + '</svg>';
+  });
+
+  const v = (location.hash || '#a').replace('#', '');
+  document.documentElement.dataset.variant = ['a','b','b2','b3','b4','b5','b6','b7','b8','b9','b10','b11','b12','b13','b14','b15','b16','c','d'].includes(v) ? v : 'a';
+
+  const vals = [38, 55, 34, 62, 46, 70, 52, 78, 60, 88, 72, 96];
+  const bars = document.getElementById('bars');
+  bars.innerHTML = vals.map(x => '<div class="bar" style="height:' + x + '%"></div>').join('');
+</script>
+</body>
+</html>
+

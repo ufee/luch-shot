@@ -1,0 +1,12 @@
+/target
+*.log
+/panel-preview.png
+/overlay-test.png
+/overlay-palette*.png
+/rustup-install.log
+/winlibs.log
+/toolchain.log
+/build.log
+/build-release.log
+/design/brand/icons-raw.png
+/design/brand/icons.html

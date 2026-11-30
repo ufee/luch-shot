@@ -1,0 +1,799 @@
+use std::cell::{Cell, RefCell};
+
+use windows::Win32::Foundation::{HINSTANCE, HWND};
+use windows::Win32::Graphics::Gdi::{
+    AlphaBlend, BeginPaint, BitBlt, EndPaint, InvalidateRect, BLENDFUNCTION, PAINTSTRUCT, SRCCOPY,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, RegisterHotKey, ReleaseCapture, SetCapture, SetFocus, UnregisterHotKey,
+    MOD_NOREPEAT, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_SNAPSHOT,
+};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, KillTimer, SetForegroundWindow, SetTimer, ShowWindow,
+    SW_SHOW, SW_SHOWNORMAL, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+};
+
+use crate::capture::{self, Frame, Rect};
+use crate::config::Config;
+use crate::log;
+use crate::storage;
+use crate::tray::{self, Tray};
+use crate::ui::{self, Art, Icons, PANEL_H, PANEL_MARGIN, PANEL_W, PAL_H, PAL_MARGIN, PAL_W};
+use crate::winutil::{pcw, wide, Dib};
+
+pub const OVERLAY_CLASS: &str = "LuchOverlay";
+pub const MAIN_CLASS: &str = "LuchMain";
+pub const HOTKEY_ID: i32 = 1;
+pub const TIMER_HOTKEY: usize = 1;
+pub const TRAY_TIP: &str = "Luch — PrtScn: захват области";
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    static BUSY: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn set_app(app: App) {
+    APP.with(|slot| *slot.borrow_mut() = Some(app));
+}
+
+/// Доступ к состоянию приложения из оконных процедур.
+/// Повторный вход (окно шлёт сообщение во время нашего же Win32-вызова) отбрасывается.
+pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    if BUSY.with(|b| b.get()) {
+        return None;
+    }
+    BUSY.with(|b| b.set(true));
+    let result = APP.with(|slot| {
+        let mut guard = slot.try_borrow_mut().ok()?;
+        let app = guard.as_mut()?;
+        Some(f(app))
+    });
+    BUSY.with(|b| b.set(false));
+    result
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Armed,
+    Selecting,
+    Selected,
+    Palette,
+}
+
+pub struct Overlay {
+    pub hwnd: HWND,
+    pub width: i32,
+    pub height: i32,
+    pub base: Dib,
+    pub back: Dib,
+    pub dim: Dib,
+    pub mode: Mode,
+    pub anchor: (i32, i32),
+    pub sel: Option<Rect>,
+    pub hover: Option<usize>,
+    pub swatch_hover: Option<usize>,
+    pub panel_pos: (i32, i32),
+    pub palette_pos: (i32, i32),
+    panel_art: Option<(Option<usize>, u32, Art)>,
+    palette_art: Option<(usize, Art)>,
+    label_art: Option<(String, Art)>,
+}
+
+impl Overlay {
+    fn open() -> Result<Overlay, String> {
+        let (pixels, width, height) = capture::grab()?;
+        let (vx, vy, _, _) = crate::winutil::screen_bounds();
+
+        let mut base = Dib::new(width, height).ok_or("не удалось создать буфер снимка")?;
+        base.set_pixels(&pixels);
+        drop(pixels);
+
+        let back = Dib::new(width, height).ok_or("не удалось создать буфер отрисовки")?;
+        let mut dim = Dib::new(1, 1).ok_or("не удалось создать затемнение")?;
+        // rgba(6, 8, 14) в BGRA
+        dim.set_pixels(&[14, 8, 6, 255]);
+
+        let hwnd = create_overlay_window(vx, vy, width, height)?;
+
+        Ok(Overlay {
+            hwnd,
+            width,
+            height,
+            base,
+            back,
+            dim,
+            mode: Mode::Armed,
+            anchor: (0, 0),
+            sel: None,
+            hover: None,
+            swatch_hover: None,
+            panel_pos: (0, 0),
+            palette_pos: (0, 0),
+            panel_art: None,
+            palette_art: None,
+            label_art: None,
+        })
+    }
+
+    fn invalidate(&self) {
+        unsafe {
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
+    fn begin_select(&mut self, x: i32, y: i32) {
+        self.mode = Mode::Selecting;
+        self.anchor = (x, y);
+        self.sel = Some(Rect { x, y, w: 0, h: 0 });
+        self.hover = None;
+        unsafe {
+            SetCapture(self.hwnd);
+        }
+        self.invalidate();
+    }
+
+    fn update_select(&mut self, x: i32, y: i32) {
+        let r = Rect::from_points(self.anchor.0, self.anchor.1, x, y).clamp(self.width, self.height);
+        self.sel = Some(r);
+        self.invalidate();
+    }
+
+    fn hit_panel(&self, x: i32, y: i32) -> Option<usize> {
+        if !matches!(self.mode, Mode::Selected | Mode::Palette) {
+            return None;
+        }
+        let (px, py) = self.panel_pos;
+        if x < px || y < py || x >= px + PANEL_W || y >= py + PANEL_H {
+            return None;
+        }
+        let (lx, ly) = (x - px, y - py);
+        for i in 0..9 {
+            let (bx, by, bw, bh) = ui::panel_button_rect(i);
+            if lx >= bx && ly >= by && lx < bx + bw && ly < by + bh {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    fn hit_palette(&self, x: i32, y: i32) -> Option<usize> {
+        if self.mode != Mode::Palette {
+            return None;
+        }
+        let (px, py) = self.palette_pos;
+        if x < px || y < py || x >= px + PAL_W || y >= py + PAL_H {
+            return None;
+        }
+        for i in 0..10 {
+            let (cx, cy, cw, ch) = ui::palette_cell_rect(i);
+            if x - px >= cx && y - py >= cy && x - px < cx + cw && y - py < cy + ch {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    fn ensure_panel(&mut self, icons: &Icons, color: u32) {
+        let key = (self.hover, color);
+        let stale = match &self.panel_art {
+            Some((h, c, _)) => (*h, *c) != key,
+            None => true,
+        };
+        if stale {
+            self.panel_art = Some((key.0, key.1, ui::render_panel(icons, key.0, key.1)));
+        }
+    }
+
+    fn ensure_palette(&mut self, selected: usize) {
+        let key = (selected, self.swatch_hover);
+        let stale = match &self.palette_art {
+            Some((_, _)) => false,
+            None => true,
+        };
+        if stale {
+            self.palette_art = Some((key.0, ui::render_palette(key.0, key.1)));
+        }
+    }
+
+    fn ensure_label(&mut self, text: &str) {
+        let stale = match &self.label_art {
+            Some((t, _)) => t != text,
+            None => true,
+        };
+        if stale {
+            self.label_art = Some((text.to_string(), ui::render_label(text)));
+        }
+    }
+
+    fn compose(&mut self, icons: &Icons, color: u32, selected: usize) {
+        unsafe {
+            let _ = BitBlt(
+                self.back.hdc,
+                0,
+                0,
+                self.width,
+                self.height,
+                Some(self.base.hdc),
+                0,
+                0,
+                SRCCOPY,
+            );
+            let blend = BLENDFUNCTION {
+                BlendOp: 0,
+                BlendFlags: 0,
+                SourceConstantAlpha: 158,
+                AlphaFormat: 0,
+            };
+            let _ = AlphaBlend(
+                self.back.hdc,
+                0,
+                0,
+                self.width,
+                self.height,
+                self.dim.hdc,
+                0,
+                0,
+                1,
+                1,
+                blend,
+            );
+
+            if let Some(r) = self.sel {
+                if r.w > 0 && r.h > 0 {
+                    let _ = BitBlt(
+                        self.back.hdc,
+                        r.x,
+                        r.y,
+                        r.w,
+                        r.h,
+                        Some(self.base.hdc),
+                        r.x,
+                        r.y,
+                        SRCCOPY,
+                    );
+                }
+            }
+
+            if let Some(g) = ui::Canvas::from_hdc(self.back.hdc) {
+                if let Some(r) = self.sel {
+                    if r.w > 0 && r.h > 0 {
+                        g.stroke_rect(
+                            r.x as f32 + 0.5,
+                            r.y as f32 + 0.5,
+                            (r.w - 1) as f32,
+                            (r.h - 1) as f32,
+                            ui::BORDER,
+                            1.0,
+                        );
+                        let text = format!("{} × {}", r.w, r.h);
+                        self.ensure_label(&text);
+                        if let Some((_, art)) = &self.label_art {
+                            let lx = r.x.clamp(0, (self.width - art.w).max(0));
+                            let ly = (r.y - art.h - 6).clamp(0, (self.height - art.h).max(0));
+                            g.draw_image(art.bmp, lx, ly, art.w, art.h);
+                        }
+                    }
+                }
+
+                if matches!(self.mode, Mode::Selected | Mode::Palette) {
+                    self.ensure_panel(icons, color);
+                    if let Some((_, _, art)) = &self.panel_art {
+                        let (px, py) = self.panel_pos;
+                        g.draw_image(art.bmp, px - PANEL_MARGIN, py - PANEL_MARGIN, art.w, art.h);
+                    }
+                    if self.mode == Mode::Palette {
+                        self.ensure_palette(selected);
+                        if let Some((_, art)) = &self.palette_art {
+                            let (px, py) = self.palette_pos;
+                            g.draw_image(
+                                art.bmp,
+                                px - PAL_MARGIN,
+                                py - PAL_MARGIN,
+                                art.w,
+                                art.h,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+enum Action {
+    Copy,
+    Save,
+    Cancel,
+    TogglePalette,
+    Pick(usize),
+}
+
+fn panel_action(index: usize) -> Option<Action> {
+    match index {
+        4 => Some(Action::TogglePalette),
+        6 => Some(Action::Save),
+        7 => Some(Action::Copy),
+        8 => Some(Action::Cancel),
+        _ => None,
+    }
+}
+
+fn panel_position(sel: Rect, screen_w: i32, screen_h: i32) -> (i32, i32) {
+    let px = (sel.x + sel.w - PANEL_W).clamp(0, (screen_w - PANEL_W).max(0));
+    let mut py = sel.y + sel.h + 6;
+    if py + PANEL_H > screen_h {
+        py = sel.y - PANEL_H - 6;
+    }
+    py = py.clamp(0, (screen_h - PANEL_H).max(0));
+    (px, py)
+}
+
+fn palette_position(panel: (i32, i32), screen_w: i32, screen_h: i32) -> (i32, i32) {
+    let x = (panel.0 + PANEL_W - PAL_W).clamp(0, (screen_w - PAL_W).max(0));
+    let mut y = panel.1 - PAL_H - 8;
+    if y < 0 {
+        y = (panel.1 + PANEL_H + 8).min((screen_h - PAL_H).max(0));
+    }
+    (x, y)
+}
+
+pub struct App {
+    pub cfg: Config,
+    pub hwnd: HWND,
+    pub overlay: Option<Overlay>,
+    pub icons: Icons,
+    pub tray: Tray,
+    pub tray_msg: u32,
+    pub hotkey_ok: bool,
+    #[allow(dead_code)]
+    gp: ui::GdiPlus,
+}
+
+impl App {
+    pub fn new(
+        cfg: Config,
+        hwnd: HWND,
+        icons: Icons,
+        tray: Tray,
+        gp: ui::GdiPlus,
+        tray_msg: u32,
+    ) -> App {
+        App {
+            cfg,
+            hwnd,
+            overlay: None,
+            icons,
+            tray,
+            tray_msg,
+            hotkey_ok: false,
+            gp,
+        }
+    }
+
+    pub fn startup(&mut self) {
+        if let Err(e) = crate::autostart::set_enabled(self.cfg.autostart) {
+            log::warn(&format!("автозапуск: {e}"));
+        }
+        self.register_hotkey();
+        log::info("Luch запущен");
+    }
+
+    pub fn register_hotkey(&mut self) -> bool {
+        unsafe {
+            let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_ID);
+            match RegisterHotKey(Some(self.hwnd), HOTKEY_ID, MOD_NOREPEAT, VK_SNAPSHOT.0 as u32) {
+                Ok(()) => {
+                    self.hotkey_ok = true;
+                    let _ = KillTimer(Some(self.hwnd), TIMER_HOTKEY);
+                    log::info("PrtScn зарегистрирован");
+                    true
+                }
+                Err(e) => {
+                    self.hotkey_ok = false;
+                    log::warn(&format!("не удалось занять PrtScn: {e}"));
+                    tray::balloon(
+                        self.hwnd,
+                        "Luch",
+                        "Printscreen занят другой программой (например, Flameshot). Закройте её — попробую снова через минуту.",
+                        true,
+                    );
+                    SetTimer(Some(self.hwnd), TIMER_HOTKEY, 60_000, None);
+                    false
+                }
+            }
+        }
+    }
+
+    pub fn retry_hotkey(&mut self) {
+        if !self.hotkey_ok {
+            self.register_hotkey();
+        }
+    }
+
+    pub fn on_taskbar_created(&mut self) {
+        let _ = Tray::add(self.hwnd, self.tray.icon, TRAY_TIP, self.tray_msg);
+        self.register_hotkey();
+    }
+
+    pub fn start_capture(&mut self) {
+        if self.overlay.is_some() {
+            return;
+        }
+        match Overlay::open() {
+            Ok(overlay) => {
+                let hwnd = overlay.hwnd;
+                self.overlay = Some(overlay);
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                    let _ = SetForegroundWindow(hwnd);
+                    let _ = SetFocus(Some(hwnd));
+                }
+                log::info("оверлей открыт");
+            }
+            Err(e) => {
+                log::error(&format!("захват не удался: {e}"));
+                tray::balloon(
+                    self.hwnd,
+                    "Luch",
+                    &format!("Не удалось захватить экран: {e}"),
+                    true,
+                );
+            }
+        }
+    }
+
+    fn close_overlay(&mut self) {
+        if let Some(overlay) = self.overlay.take() {
+            unsafe {
+                let _ = DestroyWindow(overlay.hwnd);
+            }
+        }
+    }
+
+    pub fn cancel(&mut self, why: &str) {
+        if self.overlay.is_some() {
+            log::info(&format!("захват отменён: {why}"));
+            self.close_overlay();
+        }
+    }
+
+    pub fn selection(&self) -> Option<Rect> {
+        let overlay = self.overlay.as_ref()?;
+        match overlay.mode {
+            Mode::Selected | Mode::Palette => overlay.sel,
+            _ => None,
+        }
+    }
+
+    pub fn copy_selection(&mut self) {
+        let Some(overlay) = self.overlay.as_ref() else { return };
+        let Some(sel) = overlay.sel else { return };
+        if sel.is_empty() {
+            return;
+        }
+        let frame = Frame {
+            width: overlay.base.w,
+            height: overlay.base.h,
+            bgra: overlay.base.as_slice(),
+        };
+        let result = crate::clipboard::copy(&frame, sel);
+        match result {
+            Ok(()) => {
+                log::info(&format!("скопировано {}×{}", sel.w, sel.h));
+                self.close_overlay();
+            }
+            Err(e) => {
+                log::error(&format!("буфер обмена: {e}"));
+                tray::balloon(
+                    self.hwnd,
+                    "Luch",
+                    &format!("Не удалось скопировать: {e}"),
+                    true,
+                );
+            }
+        }
+    }
+
+    pub fn save_selection(&mut self) {
+        let Some(overlay) = self.overlay.as_ref() else { return };
+        let Some(sel) = overlay.sel else { return };
+        if sel.is_empty() {
+            return;
+        }
+        let frame = Frame {
+            width: overlay.base.w,
+            height: overlay.base.h,
+            bgra: overlay.base.as_slice(),
+        };
+        let dir = if self.cfg.save_dir.trim().is_empty() {
+            storage::downloads_dir()
+        } else {
+            self.cfg.save_path()
+        };
+        let result = storage::save_png(&frame, sel, &dir, &self.cfg.filename_prefix);
+        match result {
+            Ok(path) => {
+                log::info(&format!("сохранено: {}", path.display()));
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                tray::balloon(self.hwnd, "Luch", &format!("Сохранено: {name}"), false);
+                self.close_overlay();
+            }
+            Err(e) => {
+                log::error(&format!("сохранение: {e}"));
+                tray::balloon(
+                    self.hwnd,
+                    "Luch",
+                    &format!("Не удалось сохранить: {e}"),
+                    true,
+                );
+            }
+        }
+    }
+
+    fn pick_color(&mut self, index: usize) {
+        self.cfg.set_color_index(index);
+        if let Err(e) = self.cfg.save() {
+            log::warn(&format!("конфиг: {e}"));
+        }
+        if let Some(overlay) = self.overlay.as_mut() {
+            overlay.mode = Mode::Selected;
+            overlay.swatch_hover = None;
+            overlay.invalidate();
+        }
+    }
+
+    pub fn toggle_palette(&mut self) {
+        let Some(overlay) = self.overlay.as_mut() else { return };
+        match overlay.mode {
+            Mode::Palette => overlay.mode = Mode::Selected,
+            Mode::Selected => {
+                overlay.mode = Mode::Palette;
+                overlay.palette_pos =
+                    palette_position(overlay.panel_pos, overlay.width, overlay.height);
+            }
+            _ => {}
+        }
+        overlay.invalidate();
+    }
+
+    pub fn on_mouse_move(&mut self, x: i32, y: i32) {
+        let Some(overlay) = self.overlay.as_mut() else { return };
+        match overlay.mode {
+            Mode::Selecting => overlay.update_select(x, y),
+            Mode::Selected => {
+                let hover = overlay.hit_panel(x, y);
+                if hover != overlay.hover {
+                    overlay.hover = hover;
+                    overlay.invalidate();
+                }
+            }
+            Mode::Palette => {
+                let hover = overlay.hit_palette(x, y);
+                if hover != overlay.swatch_hover {
+                    overlay.swatch_hover = hover;
+                    overlay.palette_art = None;
+                    overlay.invalidate();
+                }
+            }
+            Mode::Armed => {}
+        }
+    }
+
+    pub fn on_lbutton_down(&mut self, x: i32, y: i32) {
+        let action = {
+            let Some(overlay) = self.overlay.as_mut() else { return };
+            if overlay.mode == Mode::Palette {
+                if let Some(index) = overlay.hit_palette(x, y) {
+                    Some(Action::Pick(index))
+                } else {
+                    overlay.mode = Mode::Selected;
+                    overlay.invalidate();
+                    match overlay.hit_panel(x, y).and_then(panel_action) {
+                        Some(a) => Some(a),
+                        None => {
+                            overlay.begin_select(x, y);
+                            None
+                        }
+                    }
+                }
+            } else if overlay.mode == Mode::Selected {
+                match overlay.hit_panel(x, y).and_then(panel_action) {
+                    Some(a) => Some(a),
+                    None => {
+                        overlay.begin_select(x, y);
+                        None
+                    }
+                }
+            } else {
+                overlay.begin_select(x, y);
+                None
+            }
+        };
+
+        match action {
+            Some(Action::Copy) => self.copy_selection(),
+            Some(Action::Save) => self.save_selection(),
+            Some(Action::Cancel) => self.cancel("кнопка закрыть"),
+            Some(Action::TogglePalette) => self.toggle_palette(),
+            Some(Action::Pick(index)) => self.pick_color(index),
+            None => {}
+        }
+    }
+
+    pub fn on_lbutton_up(&mut self, _x: i32, _y: i32) {
+        let mut cancel = false;
+        if let Some(overlay) = self.overlay.as_mut() {
+            if overlay.mode == Mode::Selecting {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+                match overlay.sel {
+                    Some(sel) if !sel.is_empty() => {
+                        overlay.mode = Mode::Selected;
+                        overlay.hover = None;
+                        overlay.panel_pos = panel_position(sel, overlay.width, overlay.height);
+                        overlay.palette_pos =
+                            palette_position(overlay.panel_pos, overlay.width, overlay.height);
+                        overlay.panel_art = None;
+                        overlay.invalidate();
+                        log::info(&format!("выделено {}×{}", sel.w, sel.h));
+                    }
+                    _ => cancel = true,
+                }
+            }
+        }
+        if cancel {
+            self.cancel("слишком маленькое выделение");
+        }
+    }
+
+    pub fn on_right_click(&mut self) {
+        self.cancel("правый клик");
+    }
+
+    pub fn on_key(&mut self, vk: u32) {
+        let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+        match vk {
+            v if v == VK_ESCAPE.0 as u32 => {
+                let palette_open = matches!(
+                    self.overlay.as_ref().map(|o| o.mode),
+                    Some(Mode::Palette)
+                );
+                if palette_open {
+                    self.toggle_palette();
+                } else {
+                    self.cancel("Esc");
+                }
+            }
+            v if v == VK_RETURN.0 as u32 => {
+                if self.selection().map(|r| !r.is_empty()).unwrap_or(false) {
+                    self.copy_selection();
+                }
+            }
+            v if v == b'S' as u32 && ctrl => self.save_selection(),
+            0x31..=0x39 => {
+                let index = (vk - 0x31) as usize;
+                self.pick_color(index);
+            }
+            0x30 => self.pick_color(9),
+            _ => {}
+        }
+    }
+
+    pub fn paint(&mut self, hwnd: HWND) {
+        let color = self.cfg.color_argb();
+        let selected = self.cfg.color_index();
+        let icons = &self.icons;
+        let Some(overlay) = self.overlay.as_mut() else {
+            return;
+        };
+        overlay.compose(icons, color, selected);
+        unsafe {
+            let mut paint = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut paint);
+            let _ = BitBlt(
+                dc,
+                0,
+                0,
+                overlay.width,
+                overlay.height,
+                Some(overlay.back.hdc),
+                0,
+                0,
+                SRCCOPY,
+            );
+            let _ = EndPaint(hwnd, &paint);
+        }
+    }
+
+    pub fn open_save_dir(&self) {
+        let dir = if self.cfg.save_dir.trim().is_empty() {
+            storage::downloads_dir()
+        } else {
+            self.cfg.save_path()
+        };
+        let _ = std::fs::create_dir_all(&dir);
+        let op = wide("open");
+        let path = wide(&dir.to_string_lossy());
+        unsafe {
+            ShellExecuteW(
+                None,
+                pcw(&op),
+                pcw(&path),
+                windows::core::PCWSTR::null(),
+                windows::core::PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
+        }
+    }
+
+    pub fn toggle_autostart(&mut self) {
+        let want = !crate::autostart::is_enabled();
+        match crate::autostart::set_enabled(want) {
+            Ok(()) => {
+                self.cfg.autostart = want;
+                if let Err(e) = self.cfg.save() {
+                    log::warn(&format!("конфиг: {e}"));
+                }
+                let text = if want {
+                    "Автозапуск включён"
+                } else {
+                    "Автозапуск выключен"
+                };
+                log::info(text);
+                tray::balloon(self.hwnd, "Luch", text, false);
+            }
+            Err(e) => {
+                log::error(&format!("автозапуск: {e}"));
+                tray::balloon(self.hwnd, "Luch", &format!("Автозапуск: {e}"), true);
+            }
+        }
+    }
+
+    pub fn shutdown(&mut self) {
+        unsafe {
+            let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_ID);
+        }
+        self.close_overlay();
+        self.tray.remove();
+        log::info("выход");
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        // Буферы и GDI+-объекты должны умереть до остановки GDI+.
+        self.overlay = None;
+        self.icons.clear();
+    }
+}
+
+fn create_overlay_window(x: i32, y: i32, w: i32, h: i32) -> Result<HWND, String> {
+    unsafe {
+        let hinst = GetModuleHandleW(None).map_err(|e| format!("GetModuleHandleW: {e}"))?;
+        let class = wide(OVERLAY_CLASS);
+        let title = wide("Luch");
+        CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            pcw(&class),
+            pcw(&title),
+            WS_POPUP,
+            x,
+            y,
+            w,
+            h,
+            None,
+            None,
+            Some(HINSTANCE(hinst.0)),
+            None,
+        )
+        .map_err(|e| format!("CreateWindowExW: {e}"))
+    }
+}
+
+

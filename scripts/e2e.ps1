@@ -1,0 +1,191 @@
+# Сквозная проверка Luch: эмуляция мыши/клавиатуры + снимки экрана.
+# Запуск: pwsh -File scripts\e2e.ps1
+$ErrorActionPreference = "Stop"
+
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
+
+$exe = Join-Path $root "target\debug\luch.exe"
+$log = Join-Path $env:LOCALAPPDATA "Luch\luch.log"
+$downloads = Join-Path $env:USERPROFILE "Downloads"
+
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
+
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class LuchInput {
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, IntPtr e);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, IntPtr extra);
+}
+"@
+
+function Stop-Luch {
+    Get-Process luch -ErrorAction SilentlyContinue | Stop-Process -Force
+    for ($i = 0; $i -lt 30; $i++) {
+        if (-not (Get-Process luch -ErrorAction SilentlyContinue)) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    Start-Sleep -Milliseconds 300
+}
+
+function Wait-Log {
+    param([string]$Pattern, [int]$TimeoutMs = 6000, [int]$FromIndex = -1)
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($sw.ElapsedMilliseconds -lt $TimeoutMs) {
+        $lines = Get-Content $log -ErrorAction SilentlyContinue
+        if ($lines) {
+            $slice = if ($FromIndex -ge 0) { $lines[$FromIndex..($lines.Count - 1)] } else { $lines }
+            if ($slice -match $Pattern) { return $true }
+        }
+        Start-Sleep -Milliseconds 120
+    }
+    return $false
+}
+
+function Start-Luch {
+    param([string]$Extra = "--capture")
+    Stop-Luch
+    $before = (Get-Content $log -ErrorAction SilentlyContinue | Measure-Object).Count
+    Start-Process $exe -ArgumentList $Extra
+    if (-not (Wait-Log -Pattern "оверлей открыт" -FromIndex $before)) {
+        throw "оверлей не открылся за 6 с"
+    }
+    Start-Sleep -Milliseconds 250
+}
+
+function Drag {
+    param([int]$x1, [int]$y1, [int]$x2, [int]$y2)
+    [LuchInput]::SetCursorPos($x1, $y1) | Out-Null
+    Start-Sleep -Milliseconds 120
+    [LuchInput]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 80
+    for ($i = 1; $i -le 10; $i++) {
+        [LuchInput]::SetCursorPos($x1 + ($x2 - $x1) * $i / 10, $y1 + ($y2 - $y1) * $i / 10) | Out-Null
+        Start-Sleep -Milliseconds 35
+    }
+    [LuchInput]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 400
+}
+
+function Click {
+    param([int]$x, [int]$y)
+    [LuchInput]::SetCursorPos($x, $y) | Out-Null
+    Start-Sleep -Milliseconds 150
+    [LuchInput]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [LuchInput]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 350
+}
+
+function Press {
+    param([byte]$vk)
+    [LuchInput]::keybd_event($vk, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [LuchInput]::keybd_event($vk, 0, 2, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 300
+}
+
+function Shot {
+    param([string]$Path)
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+    $bmp.Save($Path)
+    $g.Dispose()
+    $bmp.Dispose()
+}
+
+function Clipboard-ImageSize {
+    $cmd = 'Add-Type -AssemblyName System.Windows.Forms; $i=[System.Windows.Forms.Clipboard]::GetImage(); if ($i) { "$($i.Width)x$($i.Height)" } else { "none" }'
+    (& powershell.exe -NoProfile -STA -Command $cmd) | Out-String
+}
+
+$sx1 = 420; $sy1 = 320; $sx2 = 960; $sy2 = 680
+$results = @()
+
+# --- T2: Enter -> буфер -------------------------------------------------------
+try {
+    Start-Luch
+    Drag $sx1 $sy1 $sx2 $sy2
+    Press 0x0D
+    Start-Sleep -Milliseconds 500
+    $size = (Clipboard-ImageSize).Trim()
+    if ($size -eq "$($sx2 - $sx1)x$($sy2 - $sy1)") {
+        $results += "T2 копирование: OK — в буфере $size"
+    } else {
+        $results += "T2 копирование: FAIL — в буфере '$size'"
+    }
+} catch {
+    $results += "T2 копирование: FAIL — $_"
+}
+Stop-Luch
+
+# --- T3: Ctrl+S -> файл -------------------------------------------------------
+try {
+    $before = @(Get-ChildItem $downloads -Filter "luch_*.png" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    Start-Luch
+    Drag $sx1 $sy1 $sx2 $sy2
+    [LuchInput]::keybd_event(0x11, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [LuchInput]::keybd_event(0x53, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [LuchInput]::keybd_event(0x53, 0, 2, [IntPtr]::Zero)
+    [LuchInput]::keybd_event(0x11, 0, 2, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 700
+    $new = Get-ChildItem $downloads -Filter "luch_*.png" -ErrorAction SilentlyContinue |
+        Where-Object { $before -notcontains $_.Name } | Select-Object -First 1
+    if ($new) {
+        $results += "T3 сохранение: OK — $($new.Name), $([math]::Round($new.Length / 1kb)) КБ"
+    } else {
+        $results += "T3 сохранение: FAIL — нового файла нет"
+    }
+} catch {
+    $results += "T3 сохранение: FAIL — $_"
+}
+Stop-Luch
+
+# --- T4: Esc -> отмена --------------------------------------------------------
+try {
+    Start-Luch
+    Drag $sx1 $sy1 $sx2 $sy2
+    Press 0x1B
+    if (Wait-Log -Pattern "захват отменён: Esc" -TimeoutMs 3000) {
+        $results += "T4 Esc: OK — оверлей закрыт"
+    } else {
+        $results += "T4 Esc: FAIL — нет записи в логе"
+    }
+} catch {
+    $results += "T4 Esc: FAIL — $_"
+}
+Stop-Luch
+
+# --- T9/T10: палитра и выбор цвета -------------------------------------------
+try {
+    Start-Luch
+    Drag $sx1 $sy1 $sx2 $sy2
+    $panelX = $sx2 - 302
+    $panelY = $sy2 + 6
+    $swatchX = $panelX + 6 + 4 * (26 + 8) + 9
+    Click $swatchX ($panelY + 17)
+    Start-Sleep -Milliseconds 300
+    Shot (Join-Path $root "overlay-palette.png")
+    Press 0x35
+    Start-Sleep -Milliseconds 300
+    Shot (Join-Path $root "overlay-palette-green.png")
+    $cfg = Get-Content (Join-Path $env:APPDATA "Luch\config.json") -Raw | ConvertFrom-Json
+    $results += if ($cfg.color -eq "#22C55E") {
+        "T10 цвет: OK — сохранён #22C55E"
+    } else {
+        "T10 цвет: FAIL — в конфиге $($cfg.color)"
+    }
+} catch {
+    $results += "T9/T10 палитра: FAIL — $_"
+}
+Stop-Luch
+
+"=== Итог ==="
+$results | ForEach-Object { $_ }

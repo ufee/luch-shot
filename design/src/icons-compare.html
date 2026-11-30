@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Иконки — сравнение</title>
+<style>
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; padding:0; }
+  body{ width:1300px; height:640px; background:#0f1117; color:#E3E7EF;
+        font-family:"Segoe UI","Inter",system-ui,sans-serif; -webkit-font-smoothing:antialiased; }
+  .row{ position:absolute; left:0; width:1300px; height:160px; display:flex; align-items:center; }
+  .row1{ top:60px; } .row2{ top:250px; } .row3{ top:440px; }
+  .cap{ width:250px; padding-left:36px; }
+  .cap b{ display:block; font-size:16px; letter-spacing:.1px; }
+  .cap span{ display:block; font-size:12px; color:#8B93A3; margin-top:4px; }
+  .panel{ display:flex; align-items:center; gap:6px; height:34px; padding:0 6px;
+          border-radius:17px; background:#15161e; box-shadow:0 12px 30px rgba(0,0,0,.42); }
+  .btn{ width:26px; height:26px; display:grid; place-items:center; border-radius:7px; color:#E3E7EF; }
+  .btn.act{ background:rgba(255,255,255,.10); }
+  .btn svg{ width:14px; height:14px; display:block; }
+  .dot{ width:18px; height:18px; border-radius:5px; background:#E11D1D;
+        box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.28), 0 0 0 1px rgba(0,0,0,.35); }
+  .thin .btn svg{ stroke-width:1.2; }
+  .thin .btn{ color:#CBD2DE; }
+  .cur .btn svg{ stroke-width:1.55; }
+  .bold .btn svg{ stroke-width:2.0; }
+  .bold .btn{ color:#F0F3F8; }
+  .hint{ position:absolute; left:36px; top:22px; font-size:12px; color:#6F7889; }
+</style>
+</head>
+<body>
+<div class="hint">Один и тот же набор иконок в трёх весах штриха · размер 14 px · панель 34 px</div>
+
+<div class="row row1">
+  <div class="cap"><b>Тонкие</b><span>1.2 px, строгая геометрия</span></div>
+  <div class="panel thin">
+    <span class="btn" data-icon="arrow"></span>
+    <span class="btn" data-icon="pen"></span>
+    <span class="btn" data-icon="rect"></span>
+    <span class="btn" data-icon="text"></span>
+    <span class="btn"><span class="dot"></span></span>
+    <span class="btn" data-icon="undo"></span>
+    <span class="btn" data-icon="save"></span>
+    <span class="btn" data-icon="copy"></span>
+    <span class="btn" data-icon="close"></span>
+  </div>
+</div>
+
+<div class="row row2">
+  <div class="cap"><b>Текущие</b><span>1.55 px, скруглённые</span></div>
+  <div class="panel cur">
+    <span class="btn" data-icon="arrow"></span>
+    <span class="btn" data-icon="pen"></span>
+    <span class="btn" data-icon="rect"></span>
+    <span class="btn" data-icon="text"></span>
+    <span class="btn"><span class="dot"></span></span>
+    <span class="btn" data-icon="undo"></span>
+    <span class="btn" data-icon="save"></span>
+    <span class="btn" data-icon="copy"></span>
+    <span class="btn" data-icon="close"></span>
+  </div>
+</div>
+
+<div class="row row3">
+  <div class="cap"><b>Плотные</b><span>2.0 px, контрастные</span></div>
+  <div class="panel bold">
+    <span class="btn" data-icon="arrow"></span>
+    <span class="btn" data-icon="pen"></span>
+    <span class="btn" data-icon="rect"></span>
+    <span class="btn" data-icon="text"></span>
+    <span class="btn"><span class="dot"></span></span>
+    <span class="btn" data-icon="undo"></span>
+    <span class="btn" data-icon="save"></span>
+    <span class="btn" data-icon="copy"></span>
+    <span class="btn" data-icon="close"></span>
+  </div>
+</div>
+
+<script>
+  const ICONS = {
+    pen:    '<path d="M4 20l4.2-1 10.4-10.4-3.2-3.2L5 15.8 4 20z"/><path d="M13.6 6.2l4.2 4.2"/>',
+    arrow:  '<path d="M5 19L19 5"/><path d="M11 5h8v8"/>',
+    rect:   '<rect x="4.5" y="6" width="15" height="12" rx="2.5"/>',
+    text:   '<path d="M5 6.5h14"/><path d="M12 6.5V19"/>',
+    undo:   '<path d="M8.5 14.5L4 10l4.5-4.5"/><path d="M4 10h9.5a5.5 5.5 0 010 11H10"/>',
+    save:   '<path d="M12 4v10"/><path d="M8 10.5l4 4 4-4"/><path d="M5 17.5v1A2.5 2.5 0 007.5 21h9a2.5 2.5 0 002.5-2.5v-1"/>',
+    copy:   '<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5.5 15V6.5A2.5 2.5 0 018 4h8"/>',
+    close:  '<path d="M6 6l12 12"/><path d="M18 6L6 18"/>'
+  };
+  document.querySelectorAll('[data-icon]').forEach(el => {
+    el.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">' + ICONS[el.dataset.icon] + '</svg>';
+  });
+</script>
+</body>
+</html>
