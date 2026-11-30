@@ -19,7 +19,7 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
     GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM, ERROR_ALREADY_EXISTS,
 };
-use windows::Win32::Graphics::Gdi::HBRUSH;
+use windows::Win32::Graphics::Gdi::{HBRUSH, ScreenToClient};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, GetCursorPos, GetMessageW, LoadCursorW, MessageBoxW, PostMessageW,
     PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetCursor, SetForegroundWindow,
-    TrackPopupMenu, TranslateMessage, HICON, IDC_ARROW, IDC_CROSS, MB_ICONINFORMATION,
+    TrackPopupMenu, TranslateMessage, HCURSOR, HICON, IDC_ARROW, IDC_CROSS, IDC_HAND, MB_ICONINFORMATION,
     MB_OK, MB_TOPMOST, MENU_ITEM_FLAGS, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_HOTKEY, WM_KEYDOWN,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONDOWN, WM_SETCURSOR,
@@ -329,9 +329,7 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             LRESULT(0)
         }
         WM_SETCURSOR => {
-            if let Ok(cursor) = LoadCursorW(None, IDC_CROSS) {
-                SetCursor(Some(cursor));
-            }
+            update_cursor(hwnd);
             LRESULT(1)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
@@ -342,6 +340,32 @@ fn point_from(lp: LPARAM) -> (i32, i32) {
     let x = (lp.0 & 0xFFFF) as u16 as i16 as i32;
     let y = ((lp.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
     (x, y)
+}
+
+static CURSORS: OnceLock<(isize, isize)> = OnceLock::new();
+
+/// Над активными кнопками — «рука», над остальной областью — перекрестие.
+fn update_cursor(hwnd: HWND) {
+    unsafe {
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let _ = ScreenToClient(hwnd, &mut pt);
+        let pointer = app::with_app(|a| a.cursor_is_pointer(pt.x, pt.y)).unwrap_or(false);
+
+        let (cross, hand) = CURSORS.get_or_init(|| {
+            let cross = LoadCursorW(None, IDC_CROSS)
+                .map(|c| c.0 as isize)
+                .unwrap_or(0);
+            let hand = LoadCursorW(None, IDC_HAND)
+                .map(|c| c.0 as isize)
+                .unwrap_or(0);
+            (cross, hand)
+        });
+        let handle = if pointer { *hand } else { *cross };
+        if handle != 0 {
+            SetCursor(Some(HCURSOR(handle as *mut std::ffi::c_void)));
+        }
+    }
 }
 
 fn show_menu(hwnd: HWND) {
@@ -392,4 +416,6 @@ fn show_menu(hwnd: HWND) {
         }
     }
 }
+
+
 

@@ -578,6 +578,22 @@ impl App {
         overlay.invalidate();
     }
 
+    pub fn cursor_is_pointer(&self, x: i32, y: i32) -> bool {
+        let Some(overlay) = self.overlay.as_ref() else {
+            return false;
+        };
+        match overlay.mode {
+            Mode::Selected | Mode::Palette => {
+                if let Some(index) = overlay.hit_panel(x, y) {
+                    // инструменты этапа 2 и «отменить» пока неактивны
+                    return matches!(index, 4 | 6 | 7 | 8);
+                }
+                overlay.mode == Mode::Palette && overlay.hit_palette(x, y).is_some()
+            }
+            _ => false,
+        }
+    }
+
     pub fn on_mouse_move(&mut self, x: i32, y: i32) {
         let Some(overlay) = self.overlay.as_mut() else { return };
         match overlay.mode {
