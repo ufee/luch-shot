@@ -19,8 +19,19 @@ public class LuchInput {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, IntPtr e);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, IntPtr extra);
+  [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
 }
 "@
+
+# геометрия интерфейса: логические пиксели макета * масштаб экрана
+$scale = [LuchInput]::GetDpiForSystem() / 96.0
+function Px([double]$v) { [int][math]::Round($v * $scale) }
+$uiPad = Px 6
+$uiBtn = Px 26
+$uiGap = Px 8
+$uiSwatch = Px 18
+$uiPanelW = $uiPad * 2 + $uiBtn * 8 + $uiSwatch + $uiGap * 8
+$uiPanelH = Px 34
 
 function Stop-Luch {
     Get-Process luch -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -167,10 +178,10 @@ Stop-Luch
 try {
     Start-Luch
     Drag $sx1 $sy1 $sx2 $sy2
-    $panelX = $sx2 - 302
-    $panelY = $sy2 + 6
-    $swatchX = $panelX + 6 + 4 * (26 + 8) + 9
-    Click $swatchX ($panelY + 17)
+    $panelX = $sx2 - $uiPanelW
+    $panelY = $sy2 + (Px 6)
+    $swatchX = $panelX + $uiPad + 4 * ($uiBtn + $uiGap) + [int]($uiSwatch / 2)
+    Click $swatchX ($panelY + [int]($uiPanelH / 2))
     Start-Sleep -Milliseconds 300
     Shot (Join-Path $root "overlay-palette.png")
     Press 0x35

@@ -24,50 +24,130 @@ use crate::winutil::{pcw, wide};
 /// PixelFormat32bppARGB
 const FMT_ARGB: i32 = 0x0026_200A;
 
-// --- геометрия панели (физические пиксели, как в макете) ---
-pub const PANEL_H: i32 = 34;
-pub const BTN: i32 = 26;
-pub const SWATCH: i32 = 18;
-pub const GAP: i32 = 8;
-pub const PAD: i32 = 6;
-pub const PANEL_W: i32 = PAD * 2 + BTN * 8 + SWATCH + GAP * 8;
-pub const PANEL_MARGIN: i32 = 46;
+/// Геометрия макета задана в логических пикселях (96 DPI) и умножается на масштаб экрана.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    pub scale: f32,
+}
 
-pub const PAL_CELL: i32 = 24;
-pub const PAL_GAP: i32 = 7;
-pub const PAL_PAD: i32 = 9;
-pub const PAL_W: i32 = PAL_PAD * 2 + PAL_CELL * 5 + PAL_GAP * 4;
-pub const PAL_H: i32 = PAL_PAD * 2 + PAL_CELL * 2 + PAL_GAP;
-pub const PAL_MARGIN: i32 = 52;
+impl Metrics {
+    pub fn new(dpi: u32) -> Metrics {
+        let scale = (dpi as f32 / 96.0).clamp(1.0, 3.0);
+        Metrics { scale }
+    }
+
+    pub fn px(&self, logical: f32) -> i32 {
+        (logical * self.scale).round() as i32
+    }
+
+    pub fn f(&self, logical: f32) -> f32 {
+        logical * self.scale
+    }
+
+    // панель
+    pub fn panel_h(&self) -> i32 {
+        self.px(34.0)
+    }
+    pub fn btn(&self) -> i32 {
+        self.px(26.0)
+    }
+    pub fn swatch(&self) -> i32 {
+        self.px(18.0)
+    }
+    pub fn gap(&self) -> i32 {
+        self.px(8.0)
+    }
+    pub fn pad(&self) -> i32 {
+        self.px(6.0)
+    }
+    pub fn icon(&self) -> i32 {
+        self.px(16.0)
+    }
+    pub fn panel_radius(&self) -> f32 {
+        self.f(17.0)
+    }
+    pub fn btn_radius(&self) -> f32 {
+        self.f(7.0)
+    }
+    pub fn swatch_radius(&self) -> f32 {
+        self.f(5.0)
+    }
+    pub fn panel_margin(&self) -> i32 {
+        self.px(48.0)
+    }
+    pub fn panel_w(&self) -> i32 {
+        self.pad() * 2 + self.btn() * 8 + self.swatch() + self.gap() * 8
+    }
+
+    // палитра
+    pub fn pal_cell(&self) -> i32 {
+        self.px(24.0)
+    }
+    pub fn pal_gap(&self) -> i32 {
+        self.px(7.0)
+    }
+    pub fn pal_pad(&self) -> i32 {
+        self.px(9.0)
+    }
+    pub fn pal_radius(&self) -> f32 {
+        self.f(13.0)
+    }
+    pub fn pal_margin(&self) -> i32 {
+        self.px(56.0)
+    }
+    pub fn pal_w(&self) -> i32 {
+        self.pal_pad() * 2 + self.pal_cell() * 5 + self.pal_gap() * 4
+    }
+    pub fn pal_h(&self) -> i32 {
+        self.pal_pad() * 2 + self.pal_cell() * 2 + self.pal_gap()
+    }
+
+    // прочее
+    pub fn stroke(&self) -> f32 {
+        self.f(1.0).max(1.0)
+    }
+    pub fn label_font(&self) -> f32 {
+        self.f(10.0)
+    }
+    pub fn label_pad_x(&self) -> i32 {
+        self.px(7.0)
+    }
+    pub fn label_pad_y(&self) -> i32 {
+        self.px(3.0)
+    }
+    pub fn label_radius(&self) -> f32 {
+        self.f(5.0)
+    }
+}
 
 pub const BG: u32 = 0xFF15_161E;
 pub const HOVER: u32 = 0x1AFF_FFFF;
 pub const BORDER: u32 = 0x99FF_FFFF;
 
 /// Прямоугольник кнопки панели внутри панели (x, y, w, h).
-pub fn panel_button_rect(i: usize) -> (i32, i32, i32, i32) {
-    let mut x = PAD;
+pub fn panel_button_rect(m: Metrics, i: usize) -> (i32, i32, i32, i32) {
+    let mut x = m.pad();
     for k in 0..=i {
         if k == i {
             return if i == 4 {
-                (x, (PANEL_H - SWATCH) / 2, SWATCH, SWATCH)
+                (x, (m.panel_h() - m.swatch()) / 2, m.swatch(), m.swatch())
             } else {
-                (x, (PANEL_H - BTN) / 2, BTN, BTN)
+                (x, (m.panel_h() - m.btn()) / 2, m.btn(), m.btn())
             };
         }
-        x += if k == 4 { SWATCH } else { BTN } + GAP;
+        x += if k == 4 { m.swatch() } else { m.btn() } + m.gap();
     }
     (0, 0, 0, 0)
 }
 
-pub fn palette_cell_rect(i: usize) -> (i32, i32, i32, i32) {
+pub fn palette_cell_rect(m: Metrics, i: usize) -> (i32, i32, i32, i32) {
     let col = (i % 5) as i32;
     let row = (i / 5) as i32;
     (
-        PAL_PAD + col * (PAL_CELL + PAL_GAP),
-        PAL_PAD + row * (PAL_CELL + PAL_GAP),
-        PAL_CELL,
-        PAL_CELL,
+        m.pal_pad() + col * (m.pal_cell() + m.pal_gap()),
+        m.pal_pad() + row * (m.pal_cell() + m.pal_gap()),
+        m.pal_cell(),
+        m.pal_cell(),
     )
 }
 
@@ -115,43 +195,13 @@ impl Art {
     pub fn new(w: i32, h: i32) -> Art {
         assert!(w > 0 && h > 0);
         let buf = vec![0u8; (w * h * 4) as usize];
-        let bmp = unsafe {
-            let mut bmp: *mut GpBitmap = null_mut();
-            let status = GdipCreateBitmapFromScan0(
-                w,
-                h,
-                w * 4,
-                FMT_ARGB,
-                Some(buf.as_ptr()),
-                &mut bmp,
-            );
-            if status.0 != 0 {
-                null_mut()
-            } else {
-                bmp
-            }
-        };
+        let bmp = create_bitmap(&buf, w, h);
         Art { bmp, buf, w, h }
     }
 
     pub fn from_bgra(w: i32, h: i32, buf: Vec<u8>) -> Art {
         assert!(buf.len() >= (w * h * 4) as usize);
-        let bmp = unsafe {
-            let mut bmp: *mut GpBitmap = null_mut();
-            let status = GdipCreateBitmapFromScan0(
-                w,
-                h,
-                w * 4,
-                FMT_ARGB,
-                Some(buf.as_ptr()),
-                &mut bmp,
-            );
-            if status.0 != 0 {
-                null_mut()
-            } else {
-                bmp
-            }
-        };
+        let bmp = create_bitmap(&buf, w, h);
         Art { bmp, buf, w, h }
     }
 
@@ -165,6 +215,19 @@ impl Art {
                 return None;
             }
             Some(Canvas::configure(g))
+        }
+    }
+}
+
+fn create_bitmap(buf: &[u8], w: i32, h: i32) -> *mut GpBitmap {
+    unsafe {
+        let mut bmp: *mut GpBitmap = null_mut();
+        let status =
+            GdipCreateBitmapFromScan0(w, h, w * 4, FMT_ARGB, Some(buf.as_ptr()), &mut bmp);
+        if status.0 != 0 {
+            null_mut()
+        } else {
+            bmp
         }
     }
 }
@@ -290,8 +353,8 @@ impl Canvas {
             let layout = RectF {
                 X: x,
                 Y: y,
-                Width: 2048.0,
-                Height: 256.0,
+                Width: 4096.0,
+                Height: 512.0,
             };
             let mut bbox = RectF::default();
             let mut fitted = 0i32;
@@ -363,7 +426,6 @@ unsafe fn add_rect(path: *mut GpPath, x: f32, y: f32, w: f32, h: f32) {
 
 pub const ICON_COUNT: usize = 8;
 const ICON_SRC: i32 = 64;
-pub const ICON: i32 = 16;
 
 pub struct Icons {
     cells: Vec<Art>,
@@ -416,106 +478,129 @@ fn icon_index(button: usize) -> usize {
     }
 }
 
-pub fn render_panel(icons: &Icons, hover: Option<usize>, color: u32) -> Art {
-    let w = PANEL_W + PANEL_MARGIN * 2;
-    let h = PANEL_H + PANEL_MARGIN * 2;
-    let art = Art::new(w, h);
+pub fn render_panel(icons: &Icons, hover: Option<usize>, color: u32, m: Metrics) -> Art {
+    let margin = m.panel_margin();
+    let (pw, ph) = (m.panel_w(), m.panel_h());
+    let art = Art::new(pw + margin * 2, ph + margin * 2);
     let Some(g) = art.graphics() else { return art };
 
-    let ox = PANEL_MARGIN as f32;
-    let oy = PANEL_MARGIN as f32;
+    let ox = margin as f32;
+    let oy = margin as f32;
+    let radius = m.panel_radius();
+    let shadow_offset = m.f(12.0);
 
-    // мягкая тень: стопка скруглённых «колец» со смещением вниз
     for i in (0..18).rev() {
-        let e = i as f32 * 1.35 + 2.0;
+        let e = m.f(i as f32 * 1.35) + m.f(2.0);
         let t = 1.0 - i as f32 / 18.0;
         let alpha = (t.powi(2) * 0.085 * 255.0) as u32;
         g.fill_round(
             ox - e,
-            oy - e + 12.0,
-            PANEL_W as f32 + e * 2.0,
-            PANEL_H as f32 + e * 2.0,
-            17.0 + e,
+            oy - e + shadow_offset,
+            pw as f32 + e * 2.0,
+            ph as f32 + e * 2.0,
+            radius + e,
             alpha << 24,
         );
     }
 
-    g.fill_round(ox, oy, PANEL_W as f32, PANEL_H as f32, 17.0, BG);
+    g.fill_round(ox, oy, pw as f32, ph as f32, radius, BG);
 
     for i in 0..9usize {
-        let (bx, by, bw, bh) = panel_button_rect(i);
+        let (bx, by, bw, bh) = panel_button_rect(m, i);
         let x = ox + bx as f32;
         let y = oy + by as f32;
         if i == 4 {
-            g.fill_round(x, y, bw as f32, bh as f32, 5.0, color);
+            g.fill_round(x, y, bw as f32, bh as f32, m.swatch_radius(), color);
             g.stroke_round(
-                x + 0.75,
-                y + 0.75,
-                bw as f32 - 1.5,
-                bh as f32 - 1.5,
-                4.25,
+                x + m.f(0.75),
+                y + m.f(0.75),
+                bw as f32 - m.f(1.5),
+                bh as f32 - m.f(1.5),
+                m.swatch_radius() - m.f(0.75),
                 0x47FF_FFFF,
-                1.5,
+                m.f(1.5),
             );
         } else {
             if hover == Some(i) {
-                g.fill_round(x, y, bw as f32, bh as f32, 7.0, HOVER);
+                g.fill_round(x, y, bw as f32, bh as f32, m.btn_radius(), HOVER);
             }
             let icon = icons.get(icon_index(i));
-            let inset = (BTN - ICON) / 2;
-            g.draw_image(icon, x as i32 + inset, y as i32 + inset, ICON, ICON);
+            let inset = (m.btn() - m.icon()) / 2;
+            g.draw_image(icon, x as i32 + inset, y as i32 + inset, m.icon(), m.icon());
         }
     }
 
     art
 }
 
-pub fn render_palette(selected: usize, hover: Option<usize>) -> Art {
-    let w = PAL_W + PAL_MARGIN * 2;
-    let h = PAL_H + PAL_MARGIN * 2;
-    let art = Art::new(w, h);
+pub fn render_palette(selected: usize, hover: Option<usize>, m: Metrics) -> Art {
+    let margin = m.pal_margin();
+    let (pw, ph) = (m.pal_w(), m.pal_h());
+    let art = Art::new(pw + margin * 2, ph + margin * 2);
     let Some(g) = art.graphics() else { return art };
 
-    let ox = PAL_MARGIN as f32;
-    let oy = PAL_MARGIN as f32;
+    let ox = margin as f32;
+    let oy = margin as f32;
+    let radius = m.pal_radius();
 
     for i in (0..22).rev() {
-        let e = i as f32 * 1.6 + 2.0;
+        let e = m.f(i as f32 * 1.6) + m.f(2.0);
         let t = 1.0 - i as f32 / 22.0;
         let alpha = (t.powi(2) * 0.085 * 255.0) as u32;
         g.fill_round(
             ox - e,
-            oy - e + 18.0,
-            PAL_W as f32 + e * 2.0,
-            PAL_H as f32 + e * 2.0,
-            13.0 + e,
+            oy - e + m.f(18.0),
+            pw as f32 + e * 2.0,
+            ph as f32 + e * 2.0,
+            radius + e,
             alpha << 24,
         );
     }
 
-    g.fill_round(ox, oy, PAL_W as f32, PAL_H as f32, 13.0, BG);
+    g.fill_round(ox, oy, pw as f32, ph as f32, radius, BG);
 
     for i in 0..10usize {
-        let (cx, cy, cw, ch) = palette_cell_rect(i);
+        let (cx, cy, cw, ch) = palette_cell_rect(m, i);
         let x = ox + cx as f32;
         let y = oy + cy as f32;
         if hover == Some(i) {
-            g.fill_round(x - 3.0, y - 3.0, cw as f32 + 6.0, ch as f32 + 6.0, 10.0, HOVER);
+            g.fill_round(
+                x - m.f(3.0),
+                y - m.f(3.0),
+                cw as f32 + m.f(6.0),
+                ch as f32 + m.f(6.0),
+                m.f(10.0),
+                HOVER,
+            );
         }
         if i == selected {
-            g.fill_round(x - 4.0, y - 4.0, cw as f32 + 8.0, ch as f32 + 8.0, 11.0, 0x2EFF_FFFF);
-            g.fill_round(x - 2.0, y - 2.0, cw as f32 + 4.0, ch as f32 + 4.0, 9.0, 0xFFFF_FFFF);
+            g.fill_round(
+                x - m.f(4.0),
+                y - m.f(4.0),
+                cw as f32 + m.f(8.0),
+                ch as f32 + m.f(8.0),
+                m.f(11.0),
+                0x2EFF_FFFF,
+            );
+            g.fill_round(
+                x - m.f(2.0),
+                y - m.f(2.0),
+                cw as f32 + m.f(4.0),
+                ch as f32 + m.f(4.0),
+                m.f(9.0),
+                0xFFFF_FFFF,
+            );
         }
         let hex = crate::config::COLORS[i];
-        g.fill_round(x, y, cw as f32, ch as f32, 7.0, color_argb(hex));
+        g.fill_round(x, y, cw as f32, ch as f32, m.swatch_radius(), color_argb(hex));
         g.stroke_round(
-            x + 0.5,
-            y + 0.5,
-            cw as f32 - 1.0,
-            ch as f32 - 1.0,
-            6.5,
+            x + m.f(0.5),
+            y + m.f(0.5),
+            cw as f32 - m.f(1.0),
+            ch as f32 - m.f(1.0),
+            m.swatch_radius() - m.f(0.5),
             0x24FF_FFFF,
-            1.0,
+            m.f(1.0),
         );
     }
 
@@ -523,19 +608,34 @@ pub fn render_palette(selected: usize, hover: Option<usize>) -> Art {
 }
 
 /// Плашка с размером выделения: `Ш × В`.
-pub fn render_label(text: &str) -> Art {
-    let probe = Art::new(320, 48);
+pub fn render_label(text: &str, m: Metrics) -> Art {
+    let font = m.label_font();
+    let probe = Art::new(m.px(360.0), m.px(60.0));
     let (tw, th) = probe
         .graphics()
-        .map(|g| g.text(text, 0.0, 0.0, 10.0, true, 0xFFFF_FFFF))
-        .unwrap_or((40.0, 13.0));
+        .map(|g| g.text(text, 0.0, 0.0, font, true, 0xFFFF_FFFF))
+        .unwrap_or((m.f(40.0), m.f(13.0)));
 
-    let w = tw.ceil() as i32 + 14;
-    let h = th.ceil() as i32 + 6;
-    let art = Art::new(w.max(12), h.max(12));
+    let w = tw.ceil() as i32 + m.label_pad_x() * 2;
+    let h = th.ceil() as i32 + m.label_pad_y() * 2;
+    let art = Art::new(w.max(m.px(12.0)), h.max(m.px(12.0)));
     if let Some(g) = art.graphics() {
-        g.fill_round(0.0, 0.0, w as f32, h as f32, 5.0, 0xEB10_1219);
-        g.text(text, 7.0, 3.0, 10.0, true, 0xFFFF_FFFF);
+        g.fill_round(
+            0.0,
+            0.0,
+            w as f32,
+            h as f32,
+            m.label_radius(),
+            0xEB10_1219,
+        );
+        g.text(
+            text,
+            m.label_pad_x() as f32,
+            m.label_pad_y() as f32,
+            font,
+            true,
+            0xFFFF_FFFF,
+        );
     }
     art
 }
@@ -549,9 +649,10 @@ pub fn preview(path: &std::path::Path) -> bool {
     let Some(icons) = Icons::load() else {
         return false;
     };
-    let panel = render_panel(&icons, Some(7), color_argb("#E11D1D"));
-    let palette = render_palette(1, Some(3));
-    let label = render_label("660 × 372");
+    let m = Metrics::new(96);
+    let panel = render_panel(&icons, Some(7), color_argb("#E11D1D"), m);
+    let palette = render_palette(1, Some(3), m);
+    let label = render_label("660 × 372", m);
 
     let w = 1000i32;
     let h = 420i32;
@@ -612,4 +713,3 @@ pub fn keep_gdiplus_alive() -> Option<GdiPlus> {
 
 #[allow(dead_code)]
 fn _unused(_: PCWSTR) {}
-

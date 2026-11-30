@@ -22,7 +22,8 @@ use crate::config::Config;
 use crate::log;
 use crate::storage;
 use crate::tray::{self, Tray};
-use crate::ui::{self, Art, Icons, PANEL_H, PANEL_MARGIN, PANEL_W, PAL_H, PAL_MARGIN, PAL_W};
+use windows::Win32::UI::HiDpi::GetDpiForSystem;
+use crate::ui::{self, Art, Icons, Metrics};
 use crate::winutil::{pcw, wide, Dib};
 
 pub const OVERLAY_CLASS: &str = "LuchOverlay";
@@ -78,6 +79,7 @@ pub struct Overlay {
     pub swatch_hover: Option<usize>,
     pub panel_pos: (i32, i32),
     pub palette_pos: (i32, i32),
+    pub m: Metrics,
     panel_art: Option<(Option<usize>, u32, Art)>,
     palette_art: Option<(usize, Art)>,
     label_art: Option<(String, Art)>,
@@ -98,6 +100,7 @@ impl Overlay {
         dim.set_pixels(&[14, 8, 6, 255]);
 
         let hwnd = create_overlay_window(vx, vy, width, height)?;
+        let dpi = unsafe { GetDpiForSystem() };
 
         Ok(Overlay {
             hwnd,
@@ -113,6 +116,7 @@ impl Overlay {
             swatch_hover: None,
             panel_pos: (0, 0),
             palette_pos: (0, 0),
+            m: Metrics::new(dpi),
             panel_art: None,
             palette_art: None,
             label_art: None,
@@ -147,12 +151,12 @@ impl Overlay {
             return None;
         }
         let (px, py) = self.panel_pos;
-        if x < px || y < py || x >= px + PANEL_W || y >= py + PANEL_H {
+        if x < px || y < py || x >= px + self.m.panel_w() || y >= py + self.m.panel_h() {
             return None;
         }
         let (lx, ly) = (x - px, y - py);
         for i in 0..9 {
-            let (bx, by, bw, bh) = ui::panel_button_rect(i);
+            let (bx, by, bw, bh) = ui::panel_button_rect(self.m, i);
             if lx >= bx && ly >= by && lx < bx + bw && ly < by + bh {
                 return Some(i);
             }
@@ -165,11 +169,11 @@ impl Overlay {
             return None;
         }
         let (px, py) = self.palette_pos;
-        if x < px || y < py || x >= px + PAL_W || y >= py + PAL_H {
+        if x < px || y < py || x >= px + self.m.pal_w() || y >= py + self.m.pal_h() {
             return None;
         }
         for i in 0..10 {
-            let (cx, cy, cw, ch) = ui::palette_cell_rect(i);
+            let (cx, cy, cw, ch) = ui::palette_cell_rect(self.m, i);
             if x - px >= cx && y - py >= cy && x - px < cx + cw && y - py < cy + ch {
                 return Some(i);
             }
@@ -184,7 +188,11 @@ impl Overlay {
             None => true,
         };
         if stale {
-            self.panel_art = Some((key.0, key.1, ui::render_panel(icons, key.0, key.1)));
+            self.panel_art = Some((
+                key.0,
+                key.1,
+                ui::render_panel(icons, key.0, key.1, self.m),
+            ));
         }
     }
 
@@ -195,7 +203,7 @@ impl Overlay {
             None => true,
         };
         if stale {
-            self.palette_art = Some((key.0, ui::render_palette(key.0, key.1)));
+            self.palette_art = Some((key.0, ui::render_palette(key.0, key.1, self.m)));
         }
     }
 
@@ -205,7 +213,7 @@ impl Overlay {
             None => true,
         };
         if stale {
-            self.label_art = Some((text.to_string(), ui::render_label(text)));
+            self.label_art = Some((text.to_string(), ui::render_label(text, self.m)));
         }
     }
 
@@ -261,19 +269,21 @@ impl Overlay {
             if let Some(g) = ui::Canvas::from_hdc(self.back.hdc) {
                 if let Some(r) = self.sel {
                     if r.w > 0 && r.h > 0 {
+                        let stroke = self.m.stroke();
                         g.stroke_rect(
-                            r.x as f32 + 0.5,
-                            r.y as f32 + 0.5,
-                            (r.w - 1) as f32,
-                            (r.h - 1) as f32,
+                            r.x as f32 + stroke / 2.0,
+                            r.y as f32 + stroke / 2.0,
+                            r.w as f32 - stroke,
+                            r.h as f32 - stroke,
                             ui::BORDER,
-                            1.0,
+                            stroke,
                         );
                         let text = format!("{} × {}", r.w, r.h);
                         self.ensure_label(&text);
                         if let Some((_, art)) = &self.label_art {
                             let lx = r.x.clamp(0, (self.width - art.w).max(0));
-                            let ly = (r.y - art.h - 6).clamp(0, (self.height - art.h).max(0));
+                            let ly = (r.y - art.h - self.m.px(6.0))
+                                .clamp(0, (self.height - art.h).max(0));
                             g.draw_image(art.bmp, lx, ly, art.w, art.h);
                         }
                     }
@@ -283,19 +293,15 @@ impl Overlay {
                     self.ensure_panel(icons, color);
                     if let Some((_, _, art)) = &self.panel_art {
                         let (px, py) = self.panel_pos;
-                        g.draw_image(art.bmp, px - PANEL_MARGIN, py - PANEL_MARGIN, art.w, art.h);
+                        let margin = self.m.panel_margin();
+                        g.draw_image(art.bmp, px - margin, py - margin, art.w, art.h);
                     }
                     if self.mode == Mode::Palette {
                         self.ensure_palette(selected);
                         if let Some((_, art)) = &self.palette_art {
                             let (px, py) = self.palette_pos;
-                            g.draw_image(
-                                art.bmp,
-                                px - PAL_MARGIN,
-                                py - PAL_MARGIN,
-                                art.w,
-                                art.h,
-                            );
+                            let margin = self.m.pal_margin();
+                            g.draw_image(art.bmp, px - margin, py - margin, art.w, art.h);
                         }
                     }
                 }
@@ -322,21 +328,26 @@ fn panel_action(index: usize) -> Option<Action> {
     }
 }
 
-fn panel_position(sel: Rect, screen_w: i32, screen_h: i32) -> (i32, i32) {
-    let px = (sel.x + sel.w - PANEL_W).clamp(0, (screen_w - PANEL_W).max(0));
-    let mut py = sel.y + sel.h + 6;
-    if py + PANEL_H > screen_h {
-        py = sel.y - PANEL_H - 6;
+fn panel_position(sel: Rect, screen_w: i32, screen_h: i32, m: Metrics) -> (i32, i32) {
+    let (pw, ph) = (m.panel_w(), m.panel_h());
+    let gap = m.px(6.0);
+    let px = (sel.x + sel.w - pw).clamp(0, (screen_w - pw).max(0));
+    let mut py = sel.y + sel.h + gap;
+    if py + ph > screen_h {
+        py = sel.y - ph - gap;
     }
-    py = py.clamp(0, (screen_h - PANEL_H).max(0));
+    py = py.clamp(0, (screen_h - ph).max(0));
     (px, py)
 }
 
-fn palette_position(panel: (i32, i32), screen_w: i32, screen_h: i32) -> (i32, i32) {
-    let x = (panel.0 + PANEL_W - PAL_W).clamp(0, (screen_w - PAL_W).max(0));
-    let mut y = panel.1 - PAL_H - 8;
+fn palette_position(panel: (i32, i32), screen_w: i32, screen_h: i32, m: Metrics) -> (i32, i32) {
+    let (pw, ph) = (m.panel_w(), m.panel_h());
+    let (w, h) = (m.pal_w(), m.pal_h());
+    let gap = m.px(8.0);
+    let x = (panel.0 + pw - w).clamp(0, (screen_w - w).max(0));
+    let mut y = panel.1 - h - gap;
     if y < 0 {
-        y = (panel.1 + PANEL_H + 8).min((screen_h - PAL_H).max(0));
+        y = (panel.1 + ph + gap).min((screen_h - h).max(0));
     }
     (x, y)
 }
@@ -554,8 +565,13 @@ impl App {
             Mode::Palette => overlay.mode = Mode::Selected,
             Mode::Selected => {
                 overlay.mode = Mode::Palette;
-                overlay.palette_pos =
-                    palette_position(overlay.panel_pos, overlay.width, overlay.height);
+                overlay.swatch_hover = None;
+                overlay.palette_pos = palette_position(
+                    overlay.panel_pos,
+                    overlay.width,
+                    overlay.height,
+                    overlay.m,
+                );
             }
             _ => {}
         }
@@ -591,16 +607,23 @@ impl App {
             if overlay.mode == Mode::Palette {
                 if let Some(index) = overlay.hit_palette(x, y) {
                     Some(Action::Pick(index))
-                } else {
+                } else if let Some(index) = overlay.hit_panel(x, y) {
+                    // клик по панели: палитра закрывается, кнопка срабатывает.
+                    // повторный клик по свотчу — только закрытие.
                     overlay.mode = Mode::Selected;
+                    overlay.swatch_hover = None;
                     overlay.invalidate();
-                    match overlay.hit_panel(x, y).and_then(panel_action) {
-                        Some(a) => Some(a),
-                        None => {
-                            overlay.begin_select(x, y);
-                            None
-                        }
+                    if index == 4 {
+                        None
+                    } else {
+                        panel_action(index)
                     }
+                } else {
+                    // клик мимо палитры закрывает её, выделение не начинается
+                    overlay.mode = Mode::Selected;
+                    overlay.swatch_hover = None;
+                    overlay.invalidate();
+                    None
                 }
             } else if overlay.mode == Mode::Selected {
                 match overlay.hit_panel(x, y).and_then(panel_action) {
@@ -637,9 +660,14 @@ impl App {
                     Some(sel) if !sel.is_empty() => {
                         overlay.mode = Mode::Selected;
                         overlay.hover = None;
-                        overlay.panel_pos = panel_position(sel, overlay.width, overlay.height);
-                        overlay.palette_pos =
-                            palette_position(overlay.panel_pos, overlay.width, overlay.height);
+                        overlay.panel_pos =
+                            panel_position(sel, overlay.width, overlay.height, overlay.m);
+                        overlay.palette_pos = palette_position(
+                            overlay.panel_pos,
+                            overlay.width,
+                            overlay.height,
+                            overlay.m,
+                        );
                         overlay.panel_art = None;
                         overlay.invalidate();
                         log::info(&format!("выделено {}×{}", sel.w, sel.h));
