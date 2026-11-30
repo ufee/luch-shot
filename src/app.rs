@@ -6,13 +6,15 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, RegisterHotKey, ReleaseCapture, SetCapture, SetFocus, UnregisterHotKey,
+    GetKeyState, RegisterHotKey, ReleaseCapture, SetActiveWindow, SetCapture, SetFocus,
+    UnregisterHotKey,
     MOD_NOREPEAT, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_SNAPSHOT,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, KillTimer, SetForegroundWindow, SetTimer, ShowWindow,
-    SW_SHOW, SW_SHOWNORMAL, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    BringWindowToTop, CreateWindowExW, DestroyWindow, GetForegroundWindow, GetWindowThreadProcessId,
+    KillTimer, SetForegroundWindow, SetTimer, ShowWindow, SW_SHOW,
+    SW_SHOWNORMAL, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::capture::{self, Frame, Rect};
@@ -427,8 +429,7 @@ impl App {
                 self.overlay = Some(overlay);
                 unsafe {
                     let _ = ShowWindow(hwnd, SW_SHOW);
-                    let _ = SetForegroundWindow(hwnd);
-                    let _ = SetFocus(Some(hwnd));
+                    force_foreground(hwnd);
                 }
                 log::info("оверлей открыт");
             }
@@ -773,8 +774,42 @@ impl Drop for App {
     }
 }
 
-fn create_overlay_window(x: i32, y: i32, w: i32, h: i32) -> Result<HWND, String> {
-    unsafe {
+/// Забирает фокус у текущего окна: без этого клавиши уходят в прежнее приложение,
+/// а панель задач остаётся поверх оверлея. Смена фокуса без свежего ввода пользователя
+/// блокируется системой, поэтому на миг «нажимаем» Alt — это разрешённый способ.
+unsafe fn force_foreground(hwnd: HWND) {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        keybd_event, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_MENU,
+    };
+
+    if GetForegroundWindow() == hwnd {
+        let _ = SetFocus(Some(hwnd));
+        return;
+    }
+
+    let me = GetCurrentThreadId();
+    let fg_thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
+    if fg_thread != 0 && fg_thread != me {
+        let _ = AttachThreadInput(me, fg_thread, true);
+        let _ = SetForegroundWindow(hwnd);
+        let _ = AttachThreadInput(me, fg_thread, false);
+    } else {
+        let _ = SetForegroundWindow(hwnd);
+    }
+
+    if GetForegroundWindow() != hwnd {
+        keybd_event(VK_MENU.0 as u8, 0, KEYBD_EVENT_FLAGS(0), 0);
+        let _ = SetForegroundWindow(hwnd);
+        keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+    }
+
+    let _ = BringWindowToTop(hwnd);
+    let _ = SetActiveWindow(hwnd);
+    let _ = SetFocus(Some(hwnd));
+}
+
+fn create_overlay_window(x: i32, y: i32, w: i32, h: i32) -> Result<HWND, String> {    unsafe {
         let hinst = GetModuleHandleW(None).map_err(|e| format!("GetModuleHandleW: {e}"))?;
         let class = wide(OVERLAY_CLASS);
         let title = wide("Luch");
@@ -795,5 +830,7 @@ fn create_overlay_window(x: i32, y: i32, w: i32, h: i32) -> Result<HWND, String>
         .map_err(|e| format!("CreateWindowExW: {e}"))
     }
 }
+
+
 
 
