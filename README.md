@@ -2,6 +2,9 @@
 
 Минималистичный скриншот-инструмент для Windows: `PrtScn` → выделение → `Enter` (в буфер) или `Ctrl+S` (PNG в «Загрузки»).
 
+Выделенная область будто подсвечена лучом: узкий конус света приходит из ближайшего верхнего угла экрана,
+частично раскрывает затемнение и гаснет за выделением.
+
 Собственная замена Lightshot 5.5.0.7, который на этой машине не запускается.
 
 ![Luch](design/brand/luch-logo.png)
@@ -78,6 +81,7 @@ winget install --id BrechtSanders.WinLibs.POSIX.UCRT -e   # binutils: dlltool, a
 ```powershell
 .\target\debug\luch.exe --preview   # отрисовать панель и палитру в panel-preview.png
 .\target\debug\luch.exe --capture   # сразу открыть захват (в обход хоткея)
+.\target\debug\luch.exe --beam-preview design\beam\base.png beam-check.png   # луч на готовом снимке
 pwsh -File scripts\e2e.ps1          # сквозной тест: буфер, сохранение, Esc, палитра
 ```
 

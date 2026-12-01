@@ -65,6 +65,26 @@ pub enum Mode {
     Palette,
 }
 
+/// Световой луч: готовая полупрозрачная картинка (premultiplied ARGB) и её место на экране.
+pub struct BeamLayer {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub dib: Dib,
+}
+
+// BGRA: тёплый свет RGB(255, 250, 240)
+const BEAM_WARM: [f32; 3] = [240.0, 250.0, 255.0];
+const BEAM_STRENGTH: f32 = 0.40;
+const BEAM_REVEAL: f32 = 0.60;
+const BEAM_SOFT: f32 = 0.30;
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 pub struct Overlay {
     pub hwnd: HWND,
     pub width: i32,
@@ -80,6 +100,7 @@ pub struct Overlay {
     pub panel_pos: (i32, i32),
     pub palette_pos: (i32, i32),
     pub m: Metrics,
+    pub beam: Option<BeamLayer>,
     panel_art: Option<(Option<usize>, u32, Art)>,
     palette_art: Option<(usize, Art)>,
     label_art: Option<(String, Art)>,
@@ -117,6 +138,7 @@ impl Overlay {
             panel_pos: (0, 0),
             palette_pos: (0, 0),
             m: Metrics::new(dpi),
+            beam: None,
             panel_art: None,
             palette_art: None,
             label_art: None,
@@ -143,7 +165,35 @@ impl Overlay {
     fn update_select(&mut self, x: i32, y: i32) {
         let r = Rect::from_points(self.anchor.0, self.anchor.1, x, y).clamp(self.width, self.height);
         self.sel = Some(r);
+        self.rebuild_beam();
         self.invalidate();
+    }
+
+    fn rebuild_beam(&mut self) {
+        let sel = match self.sel {
+            Some(sel) if sel.w >= 4 && sel.h >= 4 => sel,
+            _ => {
+                self.beam = None;
+                return;
+            }
+        };
+        let Some(img) = build_beam(self.base.as_slice(), self.width, self.height, sel, self.m)
+        else {
+            self.beam = None;
+            return;
+        };
+        let Some(mut dib) = Dib::new(img.w, img.h) else {
+            self.beam = None;
+            return;
+        };
+        dib.set_pixels(&img.bgra);
+        self.beam = Some(BeamLayer {
+            x: img.x,
+            y: img.y,
+            w: img.w,
+            h: img.h,
+            dib,
+        });
     }
 
     fn hit_panel(&self, x: i32, y: i32) -> Option<usize> {
@@ -249,6 +299,21 @@ impl Overlay {
                 1,
                 blend,
             );
+
+            // луч: готовые пиксели (затемнение + свет), кладём копией
+            if let Some(beam) = &self.beam {
+                let _ = BitBlt(
+                    self.back.hdc,
+                    beam.x,
+                    beam.y,
+                    beam.w,
+                    beam.h,
+                    Some(beam.dib.hdc),
+                    0,
+                    0,
+                    SRCCOPY,
+                );
+            }
 
             if let Some(r) = self.sel {
                 if r.w > 0 && r.h > 0 {
@@ -875,6 +940,224 @@ fn create_overlay_window(x: i32, y: i32, w: i32, h: i32) -> Result<HWND, String>
     }
 }
 
+/// Готовая картинка луча: пиксели уже затемнены и подсвечены, копируются в буфер.
+pub struct BeamImage {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub bgra: Vec<u8>,
+}
 
+/// Узкий луч из ближайшего верхнего угла экрана: входит в кадр, идёт к выделению,
+/// частично раскрывает затемнение и гаснет сразу за серединой выделения.
+pub fn build_beam(
+    base: &[u8],
+    width: i32,
+    height: i32,
+    sel: Rect,
+    m: Metrics,
+) -> Option<BeamImage> {
+    if sel.w < 4 || sel.h < 4 || width <= 0 || height <= 0 {
+        return None;
+    }
+    if base.len() < (width as usize) * (height as usize) * 4 {
+        return None;
+    }
+
+    let cx = sel.x as f32 + sel.w as f32 / 2.0;
+    let cy = sel.y as f32 + sel.h as f32 / 2.0;
+
+    // источник чуть за верхней кромкой экрана, ближайший по горизонтали
+    let from_left = cx < width as f32 / 2.0;
+    let ox = if from_left {
+        -m.f(110.0)
+    } else {
+        width as f32 + m.f(110.0)
+    };
+    let oy = -m.f(90.0);
+
+    let dx = cx - ox;
+    let dy = cy - oy;
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 1.0 {
+        return None;
+    }
+    let (ux, uy) = (dx / len, dy / len);
+
+    let w0 = m.f(18.0);
+    let w1 = m.f(40.0);
+    let spill = 1.045f32;
+
+    // габариты: источник и сечение луча при t = spill
+    let (mut minx, mut maxx) = (ox, ox);
+    let (mut miny, mut maxy) = (oy, oy);
+    for t in [0.0f32, 0.25, 0.5, 0.75, 1.0, spill] {
+        let half = w0 + (w1 - w0) * t.min(1.2);
+        let px = ox + ux * len * t;
+        let py = oy + uy * len * t;
+        let (nx, ny) = (-uy, ux);
+        for s in [-1.0f32, 1.0] {
+            minx = minx.min(px + nx * half * s);
+            maxx = maxx.max(px + nx * half * s);
+            miny = miny.min(py + ny * half * s);
+            maxy = maxy.max(py + ny * half * s);
+        }
+    }
+
+    let x0 = (minx.floor() as i32).max(0);
+    let y0 = (miny.floor() as i32).max(0);
+    let x1 = (maxx.ceil() as i32).min(width);
+    let y1 = (maxy.ceil() as i32).min(height);
+    let (bw, bh) = (x1 - x0, y1 - y0);
+    if bw <= 0 || bh <= 0 {
+        return None;
+    }
+
+    let mut bgra = vec![0u8; (bw * bh * 4) as usize];
+    let tint = [14.0f32, 8.0, 6.0]; // BGRA затемнения
+    let dim_alpha = 0.62f32;
+
+    for row in 0..bh {
+        let py = (y0 + row) as f32 + 0.5;
+        let dy_row = py - oy;
+        for col in 0..bw {
+            let px = (x0 + col) as f32 + 0.5;
+            let dx_col = px - ox;
+
+            let t = (dx_col * ux + dy_row * uy) / len;
+            let lat = (-dx_col * uy + dy_row * ux).abs();
+            let tc = t.min(1.2);
+            let half = w0 + (w1 - w0) * tc;
+            let q = (lat / half).clamp(0.0, 1.0);
+
+            let body = 1.0 - smoothstep(1.0 - BEAM_SOFT, 1.0, q);
+            let fade = if t < 0.0 || t > spill {
+                0.0
+            } else {
+                smoothstep(0.0, 0.12, t) * (1.0 - smoothstep(1.0, spill, t))
+            };
+            let a = (body * fade * (0.45 + 0.55 * tc)).clamp(0.0, 1.0);
+
+            let si = (((y0 + row) * width + (x0 + col)) * 4) as usize;
+            let di = ((row * bw + col) * 4) as usize;
+            if a <= 0.002 {
+                // без луча пиксель равен обычному затемнению
+                let a0 = dim_alpha;
+                for ch in 0..3 {
+                    bgra[di + ch] =
+                        (base[si + ch] as f32 * (1.0 - a0) + tint[ch] * a0).min(255.0) as u8;
+                }
+                bgra[di + 3] = 255;
+                continue;
+            }
+
+            let a_eff = (dim_alpha * (1.0 - a * BEAM_REVEAL)).clamp(0.0, 1.0);
+            for ch in 0..3 {
+                let c = base[si + ch] as f32 * (1.0 - a_eff)
+                    + tint[ch] * a_eff
+                    + a * BEAM_STRENGTH * BEAM_WARM[ch];
+                bgra[di + ch] = c.min(255.0) as u8;
+            }
+            bgra[di + 3] = 255;
+        }
+    }
+
+    Some(BeamImage {
+        x: x0,
+        y: y0,
+        w: bw,
+        h: bh,
+        bgra,
+    })
+}
+
+/// Офлайн-проверка луча: берём PNG-снимок экрана и рисуем оверлей в файл.
+pub fn preview_beam(src: &std::path::Path, dst: &std::path::Path) -> bool {
+    let Ok(img) = image::open(src) else {
+        return false;
+    };
+    let rgba = img.to_rgba8();
+    let (w, h) = (rgba.width() as i32, rgba.height() as i32);
+    let mut bgra = vec![0u8; (w * h * 4) as usize];
+    for (i, px) in rgba.pixels().enumerate() {
+        bgra[i * 4] = px[2];
+        bgra[i * 4 + 1] = px[1];
+        bgra[i * 4 + 2] = px[0];
+        bgra[i * 4 + 3] = 255;
+    }
+
+    let sel = Rect {
+        x: (w as f32 * 0.12) as i32,
+        y: (h as f32 * 0.38) as i32,
+        w: (w as f32 * 0.46) as i32,
+        h: (h as f32 * 0.30) as i32,
+    };
+    let m = Metrics::new(144);
+    let Some(beam) = build_beam(&bgra, w, h, sel, m) else {
+        return false;
+    };
+
+    // затемнение всего экрана
+    let mut out = bgra.clone();
+    for px in out.chunks_mut(4) {
+        let b = px[0] as f32 * 0.38 + 14.0 * 0.62;
+        let g = px[1] as f32 * 0.38 + 8.0 * 0.62;
+        let r = px[2] as f32 * 0.38 + 6.0 * 0.62;
+        px[0] = b.min(255.0) as u8;
+        px[1] = g.min(255.0) as u8;
+        px[2] = r.min(255.0) as u8;
+    }
+
+    // луч
+    for row in 0..beam.h {
+        let di = (((beam.y + row) * w + beam.x) * 4) as usize;
+        let si = ((row * beam.w) * 4) as usize;
+        let n = (beam.w * 4) as usize;
+        out[di..di + n].copy_from_slice(&beam.bgra[si..si + n]);
+    }
+
+    // яркое выделение и рамка
+    for row in 0..sel.h {
+        let di = (((sel.y + row) * w + sel.x) * 4) as usize;
+        let si = (((sel.y + row) * w + sel.x) * 4) as usize;
+        out[di..di + (sel.w * 4) as usize].copy_from_slice(&bgra[si..si + (sel.w * 4) as usize]);
+    }
+    let border = [255u8, 255, 255];
+    for t in 0..2 {
+        let (y_top, y_bot) = (sel.y + t, sel.y + sel.h - 1 - t);
+        for col in 0..sel.w {
+            let x = sel.x + col;
+            let di = ((y_top * w + x) * 4) as usize;
+            out[di..di + 3].copy_from_slice(&border);
+            let di = ((y_bot * w + x) * 4) as usize;
+            out[di..di + 3].copy_from_slice(&border);
+        }
+        let (x_left, x_right) = (sel.x + t, sel.x + sel.w - 1 - t);
+        for row in 0..sel.h {
+            let y = sel.y + row;
+            let di = ((y * w + x_left) * 4) as usize;
+            out[di..di + 3].copy_from_slice(&border);
+            let di = ((y * w + x_right) * 4) as usize;
+            out[di..di + 3].copy_from_slice(&border);
+        }
+    }
+
+    let mut rgba_out = vec![0u8; out.len()];
+    for (i, px) in out.chunks(4).enumerate() {
+        rgba_out[i * 4] = px[2];
+        rgba_out[i * 4 + 1] = px[1];
+        rgba_out[i * 4 + 2] = px[0];
+        rgba_out[i * 4 + 3] = 255;
+    }
+    image::save_buffer(
+        dst,
+        &rgba_out,
+        w as u32,
+        h as u32,
+        image::ExtendedColorType::Rgba8,
+    )
+    .is_ok()
+}
 
 

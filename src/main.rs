@@ -68,6 +68,16 @@ fn main() {
         std::process::exit(if ok { 0 } else { 1 });
     }
 
+    if let Some(pos) = args.iter().position(|a| a == "--beam-preview") {
+        let src = args.get(pos + 1).map(std::path::PathBuf::from);
+        let dst = args.get(pos + 2).map(std::path::PathBuf::from);
+        let ok = match (src, dst) {
+            (Some(src), Some(dst)) => app::preview_beam(&src, &dst),
+            _ => false,
+        };
+        std::process::exit(if ok { 0 } else { 1 });
+    }
+
     let log_path = log::init();
     log::info(&format!("Luch стартует, лог: {}", log_path.display()));
 

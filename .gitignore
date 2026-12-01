@@ -2,6 +2,8 @@
 *.log
 /panel-preview.png
 /overlay-*.png
+/beam-check*.png
+/crop-*.png
 /overlay-palette*.png
 /rustup-install.log
 /winlibs.log
@@ -10,4 +12,5 @@
 /build-release.log
 /design/brand/icons-raw.png
 /design/brand/icons.html
+
 
