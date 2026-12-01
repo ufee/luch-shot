@@ -20,6 +20,13 @@ __pycache__/
 .env
 .env.*
 
+# Локальные инструкции для агентов и ИИ-редакторов
+/AGENTS.md
+/CLAUDE.md
+/CLAUDE.local.md
+/.claude/
+/.local/
+
 # ОС и редакторы
 Thumbs.db
 desktop.ini
