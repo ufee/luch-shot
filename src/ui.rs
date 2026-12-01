@@ -90,10 +90,10 @@ impl Metrics {
         self.px(9.0)
     }
     pub fn pal_radius(&self) -> f32 {
-        self.f(13.0)
+        self.f(4.0)
     }
     pub fn pal_margin(&self) -> i32 {
-        self.px(56.0)
+        self.px(4.0)
     }
     pub fn pal_w(&self) -> i32 {
         self.pal_pad() * 2 + self.pal_cell() * 5 + self.pal_gap() * 4
@@ -526,20 +526,6 @@ pub fn render_palette(selected: usize, hover: Option<usize>, m: Metrics) -> Art 
     let ox = margin as f32;
     let oy = margin as f32;
     let radius = m.pal_radius();
-
-    for i in (0..22).rev() {
-        let e = m.f(i as f32 * 1.6) + m.f(2.0);
-        let t = 1.0 - i as f32 / 22.0;
-        let alpha = (t.powi(2) * 0.085 * 255.0) as u32;
-        g.fill_round(
-            ox - e,
-            oy - e + m.f(18.0),
-            pw as f32 + e * 2.0,
-            ph as f32 + e * 2.0,
-            radius + e,
-            alpha << 24,
-        );
-    }
 
     g.fill_round(ox, oy, pw as f32, ph as f32, radius, BG);
 
