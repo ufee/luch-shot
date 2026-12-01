@@ -59,7 +59,7 @@ pub fn set_enabled(on: bool) -> Result<(), String> {
             .map_err(|e| format!("RegSetKeyValueW: {e}"))
         } else {
             let err = RegDeleteKeyValueW(HKEY_CURRENT_USER, pcw(&key), pcw(&value));
-            // 2 = ERROR_FILE_NOT_FOUND: значения и так нет
+            // 2 = ERROR_FILE_NOT_FOUND: the value is already absent
             match err.0 {
                 0 | 2 => Ok(()),
                 _ => Err(format!("RegDeleteKeyValueW: {err:?}")),

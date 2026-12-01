@@ -279,7 +279,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let mouse = (lp.0 & 0xFFFF) as u32;
             match mouse {
                 0x0202 => {
-                    // WM_LBUTTONUP — одиночный клик по значку
+                    // WM_LBUTTONUP — single click on the icon
                     let _ = PostMessageW(Some(hwnd), WM_APP_CAPTURE, WPARAM(0), LPARAM(0));
                 }
                 0x0205 => {
@@ -352,7 +352,7 @@ fn point_from(lp: LPARAM) -> (i32, i32) {
 
 static CURSORS: OnceLock<(isize, isize)> = OnceLock::new();
 
-/// Над активными кнопками — «рука», над остальной областью — перекрестие.
+/// A hand cursor over active buttons, a crosshair over the rest of the area.
 fn update_cursor(hwnd: HWND) {
     unsafe {
         let mut pt = POINT::default();

@@ -1,6 +1,6 @@
-"""Растерризация иконок панели из SVG-путей макета через headless Edge.
+"""Rasterizes the panel icons from the layout's SVG paths via headless Edge.
 
-Выход: assets/icons.png — атлас 8 x 56 px (arrow, pen, rect, text, undo, save, copy, close).
+Output: assets/icons.png — an 8 x 56 px atlas (arrow, pen, rect, text, undo, save, copy, close).
 """
 import subprocess
 import sys
