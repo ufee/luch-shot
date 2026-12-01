@@ -558,19 +558,22 @@ fn panel_position(sel: Rect, screen_w: i32, screen_h: i32, m: Metrics) -> (i32, 
     (px, py)
 }
 
-fn palette_position(panel: (i32, i32), screen_w: i32, screen_h: i32, m: Metrics) -> (i32, i32) {
+fn palette_position(
+    panel: (i32, i32),
+    sel: Rect,
+    screen_w: i32,
+    screen_h: i32,
+    m: Metrics,
+) -> (i32, i32) {
     let (w, h) = (m.pal_w(), m.pal_h());
-    let gap = m.px(8.0);
 
     // по центру над кнопкой выбора цвета
     let (bx, _, bw, _) = ui::panel_button_rect(m, 4);
     let center = panel.0 + bx + bw / 2;
     let x = (center - w / 2).clamp(0, (screen_w - w).max(0));
 
-    let mut y = panel.1 - h - gap;
-    if y < 0 {
-        y = (panel.1 + m.panel_h() + gap).min((screen_h - h).max(0));
-    }
+    // нижний край палитры — ровно по нижней границе выделения
+    let y = (sel.y + sel.h - h).clamp(0, (screen_h - h).max(0));
     (x, y)
 }
 
@@ -794,12 +797,15 @@ impl App {
             Mode::Selected => {
                 overlay.mode = Mode::Palette;
                 overlay.swatch_hover = None;
-                overlay.palette_pos = palette_position(
-                    overlay.panel_pos,
-                    overlay.width,
-                    overlay.height,
-                    overlay.m,
-                );
+                if let Some(sel) = overlay.sel {
+                    overlay.palette_pos = palette_position(
+                        overlay.panel_pos,
+                        sel,
+                        overlay.width,
+                        overlay.height,
+                        overlay.m,
+                    );
+                }
             }
             _ => {}
         }
@@ -908,6 +914,7 @@ impl App {
                             panel_position(sel, overlay.width, overlay.height, overlay.m);
                         overlay.palette_pos = palette_position(
                             overlay.panel_pos,
+                            sel,
                             overlay.width,
                             overlay.height,
                             overlay.m,
