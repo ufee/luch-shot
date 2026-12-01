@@ -1,16 +1,29 @@
+# Сборка Rust
 /target
-*.log
-/panel-preview.png
-/overlay-*.png
-/beam-check*.png
-/crop-*.png
-/overlay-palette*.png
-/rustup-install.log
-/winlibs.log
-/toolchain.log
-/build.log
-/build-release.log
+*.pdb
+*.ilk
+
+# Артефакты прогонов в корне: скриншоты оверлея, логи сборки, подсунутые dll
+/*.png
+/*.log
+/*.dll
+
+# Сгенерированные макеты иконок
 /design/brand/icons-raw.png
 /design/brand/icons.html
 
+# Python-скрипты в scripts/
+__pycache__/
+*.pyc
 
+# Секреты и локальный конфиг
+.env
+.env.*
+
+# ОС и редакторы
+Thumbs.db
+desktop.ini
+.DS_Store
+/.vs/
+/.idea/
+/.vscode/
