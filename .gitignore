@@ -25,5 +25,5 @@ desktop.ini
 /.claude/
 /.local/
 
-# Generated at release time (scripts/third-party.ps1)
+# Generated at release time by cargo-about (docs/development.md)
 THIRD_PARTY_LICENSES.txt

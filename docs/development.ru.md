@@ -62,4 +62,4 @@ target\debug\luch.exe --beam-preview shot.png beam.png   # нарисовать 
    - `SHA256SUMS.txt`.
 5. Проверьте черновик и опубликуйте.
 
-`THIRD_PARTY_LICENSES.txt` собирает [cargo-about](https://github.com/EmbarkStudios/cargo-about) по `about.toml` и `about.hbs`. Crate под лицензией, которой нет в `about.toml`, роняет сборку: проверьте лицензию и добавьте её туда.
+`THIRD_PARTY_LICENSES.txt` собирает [cargo-about](https://github.com/EmbarkStudios/cargo-about) по `scripts/about.toml` и `scripts/about.hbs`. Crate под лицензией, которой нет в `scripts/about.toml`, роняет сборку: проверьте лицензию и добавьте её туда.
