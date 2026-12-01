@@ -1,0 +1,47 @@
+# Settings and data
+
+**English** · [Русский](settings.ru.md)
+
+Luch has no settings window yet. The tray menu changes autostart, the palette remembers the color, and the rest is in the config file.
+
+## Config
+
+`%APPDATA%\Luch\config.json`, written on the first run:
+
+```json
+{
+  "color": "#E11D1D",
+  "save_dir": "%USERPROFILE%\\Downloads",
+  "filename_prefix": "luch",
+  "autostart": true,
+  "hotkey": "PrintScreen",
+  "copy_after_capture": false,
+  "tools": { "shape": "rect", "pencil_width": 2, "arrow_width": 2, "rect_width": 2, "text_size": 16 }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `color` | Current color, one of the ten palette colors |
+| `save_dir` | Where PNG files go. Environment variables like `%USERPROFILE%` are expanded. Empty means the system Downloads folder |
+| `filename_prefix` | File names are `<prefix>_YYYY-MM-DD_HH-MM-SS.png`; if the name is taken, `-1`, `-2` and so on are added |
+| `autostart` | Start with Windows, the same as the tray menu item |
+| `hotkey`, `copy_after_capture`, `tools` | Reserved for upcoming releases, not used yet |
+
+Edit the file while Luch is not running: it reads the file at start and rewrites it when the color or autostart changes. Every write is atomic. A file that no longer parses is ignored and Luch starts with the defaults.
+
+## Where data is kept
+
+| What | Where |
+|---|---|
+| Config | `%APPDATA%\Luch\config.json` |
+| Log | `%LOCALAPPDATA%\Luch\luch.log`; past 1 MB it moves to `luch.1.log`, so at most about 2 MB |
+| Autostart | Value `Luch` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
+| Screenshots | `save_dir`, Downloads by default |
+
+Luch never sends anything over the network. Screenshots stay where you save or paste them; the log has events and errors, not images.
+
+## Removing Luch
+
+1. Turn off **Start with Windows** in the tray menu, then **Exit**.
+2. Delete `luch.exe` and the folders `%APPDATA%\Luch` and `%LOCALAPPDATA%\Luch`.

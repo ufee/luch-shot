@@ -2,8 +2,8 @@
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
-ROOT = Path(".")
-BRAND = ROOT / "design" / "brand"
+ROOT = Path(__file__).resolve().parent.parent
+BRAND = ROOT / "brand"
 ASSETS = ROOT / "assets"
 BRAND.mkdir(parents=True, exist_ok=True)
 ASSETS.mkdir(parents=True, exist_ok=True)
@@ -51,7 +51,7 @@ for s in (16, 20, 24, 32, 40, 48, 64, 128, 256, 512):
 
 sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 ico = [img.resize((s, s), Image.LANCZOS) for s in sizes]
-ico[0].save(BRAND / "luch-icon.ico", format="ICO", sizes=[(s, s) for s in sizes],
+ico[0].save(BRAND / "luch.ico", format="ICO", sizes=[(s, s) for s in sizes],
             append_images=ico[1:])
 
 # SVG-источник знака
@@ -68,7 +68,7 @@ svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="2
         stroke-linecap="round" fill="none"/>
 </svg>
 '''
-(BRAND / "luch-mark.svg").write_text(svg, encoding="utf-8")
+(BRAND / "luch.svg").write_text(svg, encoding="utf-8")
 
 # Промо-картинка логотипа: знак + wordmark на тёмном фоне
 W, H = 1600, 600

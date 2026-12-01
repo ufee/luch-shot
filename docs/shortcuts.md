@@ -1,0 +1,21 @@
+# Keyboard shortcuts
+
+**English** · [Русский](shortcuts.ru.md)
+
+| Keys | Action | Where |
+|---|---|---|
+| PrtScn | Capture an area | Anywhere |
+| Enter | Copy the selection to the clipboard | Overlay |
+| Ctrl S | Save the selection as PNG | Overlay |
+| Esc | Close the palette, otherwise cancel | Overlay |
+| 1 … 9, 0 | Pick a color | Overlay |
+
+Mouse:
+
+| Mouse | Action |
+|---|---|
+| Left click on the tray icon | Capture an area |
+| Right click on the tray icon | Tray menu |
+| Drag in the overlay | Select an area; outside the panel, starts a new selection |
+| Right click while selecting | Cancel |
+| Click on the color square | Open or close the palette |

@@ -12,29 +12,29 @@ mod tray;
 mod ui;
 mod winutil;
 
-use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicIsize, Ordering};
 
-use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
-    GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM, ERROR_ALREADY_EXISTS,
+    ERROR_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{HBRUSH, ScreenToClient};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
-    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, LoadCursorW, MessageBoxW, PostMessageW,
-    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetCursor, SetForegroundWindow,
-    TrackPopupMenu, TranslateMessage, HCURSOR, HICON, IDC_ARROW, IDC_CROSS, IDC_HAND, MB_ICONINFORMATION,
-    MB_OK, MB_TOPMOST, MENU_ITEM_FLAGS, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_HOTKEY, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONDOWN, WM_SETCURSOR,
-    WM_TIMER, WNDCLASS_STYLES, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    DispatchMessageW, GetCursorPos, GetMessageW, HCURSOR, HICON, IDC_ARROW, IDC_CROSS, IDC_HAND,
+    LoadCursorW, MB_ICONINFORMATION, MB_OK, MB_TOPMOST, MENU_ITEM_FLAGS, MF_CHECKED, MF_SEPARATOR,
+    MF_STRING, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW,
+    RegisterWindowMessageW, SetCursor, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenu, TranslateMessage, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_ERASEBKGND,
+    WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_PAINT,
+    WM_RBUTTONDOWN, WM_SETCURSOR, WM_TIMER, WNDCLASS_STYLES, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
+use windows::core::{PCWSTR, w};
 
 use crate::winutil::{pcw, wide};
 
@@ -101,10 +101,8 @@ fn main() {
     }
 
     let (mut cfg, fresh) = config::Config::load();
-    if fresh && !args.iter().any(|a| a == "--autostart") {
-        if autostart::set_enabled(true).is_ok() {
-            cfg.autostart = true;
-        }
+    if fresh && !args.iter().any(|a| a == "--autostart") && autostart::set_enabled(true).is_ok() {
+        cfg.autostart = true;
     }
     if args.iter().any(|a| a == "--register-autostart") {
         cfg.autostart = true;
@@ -426,6 +424,3 @@ fn show_menu(hwnd: HWND) {
         }
     }
 }
-
-
-
