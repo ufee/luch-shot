@@ -1,0 +1,48 @@
+# Architecture
+
+**English** · [Русский](architecture.ru.md)
+
+One process, one thread, plain Win32. The main thread runs the message loop: the tray icon, the global hotkey and the overlay window all live there. There is no WebView, no async runtime and no network code.
+
+```
+main.rs ── message loop, hidden main window, tray menu, single instance
+  └─ app.rs ── App: hotkey, capture flow, overlay state machine
+       ├─ capture.rs    screen → DIB          ├─ clipboard.rs  CF_DIB + PNG
+       ├─ ui.rs         GDI+ panel, palette   ├─ storage.rs    PNG files
+       ├─ tray.rs       icon, notifications   ├─ config.rs     config.json
+       ├─ autostart.rs  HKCU\…\Run            └─ log.rs        luch.log
+       └─ winutil.rs    DIB buffers, screen bounds, wide strings
+```
+
+## Modules: `src`
+
+| File | What it does |
+|---|---|
+| `main.rs` | Arguments, DPI awareness, the single-instance mutex, the hidden main window, the tray menu, the message loop |
+| `app.rs` | The app state: hotkey registration and retry, the overlay window, selection, beam, panel and palette hit testing, copy, save, cancel |
+| `ui.rs` | GDI+ drawing: the panel, the palette, the size label, the icon atlas |
+| `capture.rs` | One GDI snapshot of the whole virtual screen |
+| `clipboard.rs` | Puts the image on the clipboard as `CF_DIB` and as the registered `PNG` format, with retries |
+| `storage.rs` | PNG encoding, file names, the Downloads folder |
+| `tray.rs` | `Shell_NotifyIcon`: icon, tooltip, balloon notifications |
+| `autostart.rs` | The `Luch` value in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
+| `config.rs` | `config.json`: defaults, atomic write, palette colors |
+| `log.rs` | Append-only log with one rotation at 1 MB |
+| `winutil.rs` | DIB sections, virtual screen bounds, UTF-16 strings |
+
+`assets/` holds what is compiled into the exe: the tray icon (`luch-32.png`) and the panel icon atlas (`icons.png`, made by `scripts/gen_icons.py`).
+
+## Capture flow
+
+1. **PrtScn** arrives as `WM_HOTKEY` (`RegisterHotKey` binds it to the main thread). If registration fails, a timer retries every 60 s and on `TaskbarCreated`.
+2. `capture.rs` copies the virtual screen into a 32-bit DIB with one `BitBlt`, before anything is shown. The process is Per-Monitor V2 DPI aware, so coordinates are physical pixels across all monitors.
+3. The overlay is one topmost tool window over the virtual screen. It keeps three buffers: the snapshot, the dimmed snapshot and the back buffer it paints into, and repaints only the regions that changed.
+4. The panel, the palette and the size label are layers drawn into that same window, not separate windows: no flicker, no extra topmost windows, nothing in Alt+Tab. Their sizes are logical pixels times `GetDpiForSystem() / 96`.
+5. The beam is a ready premultiplied ARGB image of a light cone from the far top corner to the selection. While dragging it is rebuilt at most about 20 times a second and exactly on release.
+6. Copy and save crop the snapshot, not the screen, so the overlay never ends up in the picture.
+
+Overlay states: Armed (dimmed, crosshair) → Selecting (dragging) → Selected (panel) ⇄ Palette; Done or cancel returns to idle with only the tray icon.
+
+## Errors
+
+Nothing panics on a user path: a failed capture, clipboard or save shows a tray notification and goes to the log. Release builds use `panic = "abort"`, so a bug ends the process rather than leaving a frozen overlay on top of the screen.
