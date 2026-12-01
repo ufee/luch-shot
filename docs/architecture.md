@@ -43,7 +43,7 @@ main.rs ── message loop, hidden main window, tray menu, single instance
 5. The beam is a light cone from just outside the far top corner of the screen. Its edges touch the outer corners of the selection, and it ends at the selection. It has no image of its own: every frame computes the light on a 4 px grid and blends it straight into the back buffer with integer math, about 4 ms at 2520 × 1680.
 6. Copy and save crop the snapshot, not the screen, so the overlay never ends up in the picture.
 
-Overlay states: Armed (dimmed, crosshair) → Selecting (dragging) → Selected (panel) ⇄ Palette; Done or cancel returns to idle with only the tray icon.
+Overlay states: Armed (dimmed) → Selecting (dragging) → Selected (panel) ⇄ Palette; dragging inside the selection goes through Moving back to Selected; Done or cancel returns to idle with only the tray icon.
 
 ## Errors
 

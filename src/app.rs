@@ -62,8 +62,22 @@ pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 pub enum Mode {
     Armed,
     Selecting,
+    /// Dragging the selection by its inside.
+    Moving,
     Selected,
     Palette,
+}
+
+/// The mouse cursor over the overlay.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cursor {
+    Arrow,
+    Move,
+    Hand,
+}
+
+fn contains(r: Rect, x: i32, y: i32) -> bool {
+    x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h
 }
 
 /// What the screen shows: the selection, its beam and its size label.
@@ -371,6 +385,31 @@ impl Overlay {
         }
     }
 
+    /// Starts dragging the selection; `anchor` keeps the grab point inside it.
+    fn begin_move(&mut self, x: i32, y: i32, sel: Rect) {
+        self.mark_ui();
+        self.mode = Mode::Moving;
+        self.anchor = (x - sel.x, y - sel.y);
+        self.hover = None;
+        self.swatch_hover = None;
+        unsafe {
+            SetCapture(self.hwnd);
+        }
+    }
+
+    fn update_move(&mut self, x: i32, y: i32) {
+        let Some(sel) = self.sel else { return };
+        let r = Rect {
+            x: (x - self.anchor.0).clamp(0, (self.width - sel.w).max(0)),
+            y: (y - self.anchor.1).clamp(0, (self.height - sel.h).max(0)),
+            ..sel
+        };
+        if r != sel {
+            self.sel = Some(r);
+            self.invalidate();
+        }
+    }
+
     fn hit_panel(&self, x: i32, y: i32) -> Option<usize> {
         if !matches!(self.mode, Mode::Selected | Mode::Palette) {
             return None;
@@ -387,6 +426,28 @@ impl Overlay {
             }
         }
         None
+    }
+
+    /// The point is over the panel or the open palette, buttons or not.
+    fn on_ui(&self, x: i32, y: i32) -> bool {
+        if !matches!(self.mode, Mode::Selected | Mode::Palette) {
+            return false;
+        }
+        let (px, py) = self.panel_pos;
+        let panel = Rect {
+            x: px,
+            y: py,
+            w: self.m.panel_w(),
+            h: self.m.panel_h(),
+        };
+        let (ax, ay) = self.palette_pos;
+        let palette = Rect {
+            x: ax,
+            y: ay,
+            w: self.m.pal_w(),
+            h: self.m.pal_h(),
+        };
+        contains(panel, x, y) || (self.mode == Mode::Palette && contains(palette, x, y))
     }
 
     fn hit_palette(&self, x: i32, y: i32) -> Option<usize> {
@@ -912,19 +973,35 @@ impl App {
         overlay.mark_ui();
     }
 
-    pub fn cursor_is_pointer(&self, x: i32, y: i32) -> bool {
+    /// A hand over active buttons and swatches, a move cursor inside the selection,
+    /// an arrow everywhere else.
+    pub fn cursor_at(&self, x: i32, y: i32) -> Cursor {
         let Some(overlay) = self.overlay.as_ref() else {
-            return false;
+            return Cursor::Arrow;
         };
         match overlay.mode {
+            Mode::Moving => Cursor::Move,
             Mode::Selected | Mode::Palette => {
+                if overlay.hit_palette(x, y).is_some() {
+                    return Cursor::Hand;
+                }
                 if let Some(index) = overlay.hit_panel(x, y) {
                     // stage 2 tools and "undo" are not active yet
-                    return matches!(index, 4 | 6 | 7 | 8);
+                    return if matches!(index, 4 | 6 | 7 | 8) {
+                        Cursor::Hand
+                    } else {
+                        Cursor::Arrow
+                    };
                 }
-                overlay.mode == Mode::Palette && overlay.hit_palette(x, y).is_some()
+                if overlay.on_ui(x, y) {
+                    return Cursor::Arrow;
+                }
+                match overlay.sel {
+                    Some(sel) if contains(sel, x, y) => Cursor::Move,
+                    _ => Cursor::Arrow,
+                }
             }
-            _ => false,
+            Mode::Armed | Mode::Selecting => Cursor::Arrow,
         }
     }
 
@@ -934,6 +1011,7 @@ impl App {
         };
         match overlay.mode {
             Mode::Selecting => overlay.update_select(x, y),
+            Mode::Moving => overlay.update_move(x, y),
             Mode::Selected => {
                 let hover = overlay.hit_panel(x, y);
                 if hover != overlay.hover {
@@ -973,17 +1051,29 @@ impl App {
                         panel_action(index)
                     }
                 } else {
-                    // a click outside the palette closes it; no selection starts
-                    overlay.mode = Mode::Selected;
+                    // a click outside the palette closes it; no selection starts,
+                    // but a press inside the selection starts moving it
                     overlay.swatch_hover = None;
-                    overlay.mark_ui();
+                    match overlay.sel {
+                        Some(sel) if !overlay.on_ui(x, y) && contains(sel, x, y) => {
+                            overlay.begin_move(x, y, sel)
+                        }
+                        _ => {
+                            overlay.mode = Mode::Selected;
+                            overlay.mark_ui();
+                        }
+                    }
                     None
                 }
             } else if overlay.mode == Mode::Selected {
                 match overlay.hit_panel(x, y).and_then(panel_action) {
                     Some(a) => Some(a),
+                    None if overlay.on_ui(x, y) => None,
                     None => {
-                        overlay.begin_select(x, y);
+                        match overlay.sel {
+                            Some(sel) if contains(sel, x, y) => overlay.begin_move(x, y, sel),
+                            _ => overlay.begin_select(x, y),
+                        }
                         None
                     }
                 }
@@ -1006,7 +1096,7 @@ impl App {
     pub fn on_lbutton_up(&mut self, _x: i32, _y: i32) {
         let mut cancel = false;
         if let Some(overlay) = self.overlay.as_mut()
-            && overlay.mode == Mode::Selecting
+            && matches!(overlay.mode, Mode::Selecting | Mode::Moving)
         {
             unsafe {
                 let _ = ReleaseCapture();
@@ -1112,7 +1202,7 @@ impl App {
         }
         let perf = &mut overlay.perf;
         perf.paint_ms.push(ms_since(started));
-        if overlay.mode == Mode::Selecting {
+        if matches!(overlay.mode, Mode::Selecting | Mode::Moving) {
             let now = std::time::Instant::now();
             if let Some(last) = perf.last_drag_paint {
                 perf.drag_gap_ms.push((now - last).as_secs_f32() * 1000.0);
