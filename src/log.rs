@@ -57,7 +57,7 @@ pub fn timestamp() -> String {
     }
 }
 
-/// Имя файла по шаблону `luch_ГГГГ-ММ-ДД_ЧЧ-ММ-СС`.
+/// File name from the template `luch_YYYY-MM-DD_HH-MM-SS`.
 pub fn file_stamp() -> String {
     unsafe {
         use windows::Win32::System::SystemInformation::GetLocalTime;

@@ -66,7 +66,7 @@ impl Config {
         Self::dir().join("config.json")
     }
 
-    /// Возвращает конфиг и признак того, что файл уже существовал.
+    /// Returns the config and a flag telling whether the file already existed.
     pub fn load() -> (Config, bool) {
         match std::fs::read_to_string(Self::path()) {
             Ok(text) => match serde_json::from_str::<Config>(&text) {

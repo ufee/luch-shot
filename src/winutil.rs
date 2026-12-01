@@ -10,7 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-/// UTF-16 строка с завершающим нулём для Win32.
+/// Null-terminated UTF-16 string for Win32.
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -19,7 +19,7 @@ pub fn pcw(v: &[u16]) -> PCWSTR {
     PCWSTR(v.as_ptr())
 }
 
-/// Границы виртуального экрана: x, y, ширина, высота (физические пиксели).
+/// Virtual screen bounds: x, y, width, height (physical pixels).
 pub fn screen_bounds() -> (i32, i32, i32, i32) {
     unsafe {
         (
@@ -31,7 +31,7 @@ pub fn screen_bounds() -> (i32, i32, i32, i32) {
     }
 }
 
-/// DIB-секция 32 бита, top-down: байты BGRA, строки сверху вниз.
+/// 32-bit top-down DIB section: BGRA bytes, rows from top to bottom.
 pub struct Dib {
     pub hdc: HDC,
     pub hbmp: HBITMAP,
@@ -86,7 +86,7 @@ impl Dib {
         unsafe { std::slice::from_raw_parts_mut(self.bits, self.len) }
     }
 
-    /// Заливает буфер целиком (длина должна совпадать).
+    /// Fills the whole buffer (the length must match).
     pub fn set_pixels(&mut self, bgra: &[u8]) {
         let dst = self.as_mut_slice();
         let n = dst.len().min(bgra.len());
