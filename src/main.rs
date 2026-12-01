@@ -3,6 +3,7 @@
 
 mod app;
 mod autostart;
+mod beam;
 mod capture;
 mod clipboard;
 mod config;
@@ -26,7 +27,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, HCURSOR, HICON, IDC_ARROW, IDC_CROSS, IDC_HAND,
+    DispatchMessageW, GetCursorPos, GetMessageW, HCURSOR, HICON, IDC_ARROW, IDC_HAND, IDC_SIZEALL,
     LoadCursorW, MB_ICONINFORMATION, MB_OK, MB_TOPMOST, MENU_ITEM_FLAGS, MF_CHECKED, MF_SEPARATOR,
     MF_STRING, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW,
     RegisterWindowMessageW, SetCursor, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
@@ -72,7 +73,7 @@ fn main() {
         let src = args.get(pos + 1).map(std::path::PathBuf::from);
         let dst = args.get(pos + 2).map(std::path::PathBuf::from);
         let ok = match (src, dst) {
-            (Some(src), Some(dst)) => app::preview_beam(&src, &dst),
+            (Some(src), Some(dst)) => beam::preview(&src, &dst, beam::LOOK),
             _ => false,
         };
         std::process::exit(if ok { 0 } else { 1 });
@@ -178,7 +179,7 @@ fn register_classes() {
             cbWndExtra: 0,
             hInstance: HINSTANCE(hinst.0),
             hIcon: HICON::default(),
-            hCursor: LoadCursorW(None, IDC_CROSS).unwrap_or_default(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             hbrBackground: HBRUSH::default(),
             lpszMenuName: PCWSTR::null(),
             lpszClassName: pcw(&overlay),
@@ -350,26 +351,26 @@ fn point_from(lp: LPARAM) -> (i32, i32) {
     (x, y)
 }
 
-static CURSORS: OnceLock<(isize, isize)> = OnceLock::new();
+/// System cursors as raw handles: arrow, move, hand.
+static CURSORS: OnceLock<[isize; 3]> = OnceLock::new();
 
-/// A hand cursor over active buttons, a crosshair over the rest of the area.
+/// Sets the cursor the app picks for the point under the mouse.
 fn update_cursor(hwnd: HWND) {
     unsafe {
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
         let _ = ScreenToClient(hwnd, &mut pt);
-        let pointer = app::with_app(|a| a.cursor_is_pointer(pt.x, pt.y)).unwrap_or(false);
+        let cursor = app::with_app(|a| a.cursor_at(pt.x, pt.y)).unwrap_or(app::Cursor::Arrow);
 
-        let (cross, hand) = CURSORS.get_or_init(|| {
-            let cross = LoadCursorW(None, IDC_CROSS)
-                .map(|c| c.0 as isize)
-                .unwrap_or(0);
-            let hand = LoadCursorW(None, IDC_HAND)
-                .map(|c| c.0 as isize)
-                .unwrap_or(0);
-            (cross, hand)
+        let cursors = CURSORS.get_or_init(|| {
+            [IDC_ARROW, IDC_SIZEALL, IDC_HAND]
+                .map(|id| LoadCursorW(None, id).map(|c| c.0 as isize).unwrap_or(0))
         });
-        let handle = if pointer { *hand } else { *cross };
+        let handle = match cursor {
+            app::Cursor::Arrow => cursors[0],
+            app::Cursor::Move => cursors[1],
+            app::Cursor::Hand => cursors[2],
+        };
         if handle != 0 {
             SetCursor(Some(HCURSOR(handle as *mut std::ffi::c_void)));
         }

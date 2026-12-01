@@ -6,12 +6,12 @@ Luch lives in the tray. It has no window of its own: everything happens in the o
 
 ## Capture
 
-1. Press **PrtScn** or click the tray icon. The screen dims and the cursor turns into a crosshair. The overlay covers all monitors.
+1. Press **PrtScn** or click the tray icon. The screen dims. The overlay covers all monitors.
 2. Drag to select an area. Its size in pixels shows above the top-left corner. Dragging past the edge of the screen stops at the edge.
 3. Release the button. The beam lights the selection and the panel appears under its bottom-right corner (above it, if there is no room below).
 4. **Enter** or **Copy** puts the area on the clipboard. **Ctrl S** or **Save** writes a PNG to Downloads and shows its name in a tray notification. The overlay closes either way.
 
-**Esc**, a right click or **Close** cancels; the clipboard does not change. A selection smaller than 4 × 4 pixels counts as a cancel. A click outside the panel starts a new selection.
+**Esc**, a right click or **Close** cancels; the clipboard does not change. A selection smaller than 4 × 4 pixels counts as a cancel. Dragging inside the selection moves it; a click outside the selection and the panel starts a new one. The cursor is a hand over buttons, a move cursor inside the selection and an arrow elsewhere.
 
 The clipboard gets the image twice: as a bitmap for older apps and as PNG for those that understand it.
 

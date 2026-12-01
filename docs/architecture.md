@@ -11,6 +11,7 @@ main.rs ── message loop, hidden main window, tray menu, single instance
        ├─ ui.rs         GDI+ panel, palette   ├─ storage.rs    PNG files
        ├─ tray.rs       icon, notifications   ├─ config.rs     config.json
        ├─ autostart.rs  HKCU\…\Run            └─ log.rs        luch.log
+       ├─ beam.rs       beam, dimming
        └─ winutil.rs    DIB buffers, screen bounds, wide strings
 ```
 
@@ -20,6 +21,7 @@ main.rs ── message loop, hidden main window, tray menu, single instance
 |---|---|
 | `main.rs` | Arguments, DPI awareness, the single-instance mutex, the hidden main window, the tray menu, the message loop |
 | `app.rs` | The app state: hotkey registration and retry, the overlay window, selection, beam, panel and palette hit testing, copy, save, cancel |
+| `beam.rs` | The beam geometry, painting the dimmed screen, the beam and the bright selection into the back buffer, `--beam-preview` |
 | `ui.rs` | GDI+ drawing: the panel, the palette, the size label, the icon atlas |
 | `capture.rs` | One GDI snapshot of the whole virtual screen |
 | `clipboard.rs` | Puts the image on the clipboard as `CF_DIB` and as the registered `PNG` format, with retries |
@@ -36,12 +38,12 @@ main.rs ── message loop, hidden main window, tray menu, single instance
 
 1. **PrtScn** arrives as `WM_HOTKEY` (`RegisterHotKey` binds it to the main thread). If registration fails, a timer retries every 60 s and on `TaskbarCreated`.
 2. `capture.rs` copies the virtual screen into a 32-bit DIB with one `BitBlt`, before anything is shown. The process is Per-Monitor V2 DPI aware, so coordinates are physical pixels across all monitors.
-3. The overlay is one topmost tool window over the virtual screen. It keeps three buffers: the snapshot, the dimmed snapshot and the back buffer it paints into, and repaints only the regions that changed.
+3. The overlay is one topmost tool window over the virtual screen. It keeps three buffers: the snapshot, the dimmed snapshot and the back buffer it paints into. Each frame repaints only the 16-row bands where the selection, the beam or the label changed, and shows them with one clipped `BitBlt`.
 4. The panel, the palette and the size label are layers drawn into that same window, not separate windows: no flicker, no extra topmost windows, nothing in Alt+Tab. Their sizes are logical pixels times `GetDpiForSystem() / 96`.
-5. The beam is a ready premultiplied ARGB image of a light cone from the far top corner to the selection. While dragging it is rebuilt at most about 20 times a second and exactly on release.
+5. The beam is a light cone from just outside the far top corner of the screen. Its edges touch the outer corners of the selection, and it ends at the selection. It has no image of its own: every frame computes the light on a 4 px grid and blends it straight into the back buffer with integer math, about 4 ms at 2520 × 1680.
 6. Copy and save crop the snapshot, not the screen, so the overlay never ends up in the picture.
 
-Overlay states: Armed (dimmed, crosshair) → Selecting (dragging) → Selected (panel) ⇄ Palette; Done or cancel returns to idle with only the tray icon.
+Overlay states: Armed (dimmed) → Selecting (dragging) → Selected (panel) ⇄ Palette; dragging inside the selection goes through Moving back to Selected; Done or cancel returns to idle with only the tray icon.
 
 ## Errors
 

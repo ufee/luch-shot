@@ -85,13 +85,6 @@ impl Dib {
     pub fn as_mut_slice(&mut self) -> &mut [u8] {
         unsafe { std::slice::from_raw_parts_mut(self.bits, self.len) }
     }
-
-    /// Fills the whole buffer (the length must match).
-    pub fn set_pixels(&mut self, bgra: &[u8]) {
-        let dst = self.as_mut_slice();
-        let n = dst.len().min(bgra.len());
-        dst[..n].copy_from_slice(&bgra[..n]);
-    }
 }
 
 impl Drop for Dib {
