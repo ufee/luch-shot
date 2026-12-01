@@ -76,9 +76,55 @@ pub struct BeamLayer {
 
 // BGRA: тёплый свет RGB(255, 250, 240)
 const BEAM_WARM: [f32; 3] = [240.0, 250.0, 255.0];
-const BEAM_STRENGTH: f32 = 0.40;
-const BEAM_REVEAL: f32 = 0.60;
-const BEAM_SOFT: f32 = 0.30;
+const BEAM_STRENGTH: f32 = 0.24;
+const BEAM_REVEAL: f32 = 0.50;
+const BEAM_SOFT: f32 = 0.45;
+
+fn union_rect(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            let x = a.x.min(b.x);
+            let y = a.y.min(b.y);
+            let right = (a.x + a.w).max(b.x + b.w);
+            let bottom = (a.y + a.h).max(b.y + b.h);
+            Some(Rect {
+                x,
+                y,
+                w: right - x,
+                h: bottom - y,
+            })
+        }
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
+fn expand_rect(r: Option<Rect>) -> Option<Rect> {
+    r.map(|r| Rect {
+        x: r.x - 4,
+        y: r.y - 4,
+        w: r.w + 8,
+        h: r.h + 8,
+    })
+}
+
+fn intersect_rect(a: Rect, b: Rect) -> Option<Rect> {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    let right = (a.x + a.w).min(b.x + b.w);
+    let bottom = (a.y + a.h).min(b.y + b.h);
+    if right <= x || bottom <= y {
+        None
+    } else {
+        Some(Rect {
+            x,
+            y,
+            w: right - x,
+            h: bottom - y,
+        })
+    }
+}
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
@@ -91,7 +137,6 @@ pub struct Overlay {
     pub height: i32,
     pub base: Dib,
     pub back: Dib,
-    pub dim: Dib,
     pub mode: Mode,
     pub anchor: (i32, i32),
     pub sel: Option<Rect>,
@@ -101,6 +146,15 @@ pub struct Overlay {
     pub palette_pos: (i32, i32),
     pub m: Metrics,
     pub beam: Option<BeamLayer>,
+    beam_sel: Option<Rect>,
+    beam_at: Option<std::time::Instant>,
+    beam_dirty: bool,
+    dim_bg: Dib,
+    prev_sel: Option<Rect>,
+    prev_label: Option<Rect>,
+    prev_beam: Option<Rect>,
+    prev_mode: Mode,
+    paint_max_ms: f32,
     panel_art: Option<(Option<usize>, u32, Art)>,
     palette_art: Option<(usize, Art)>,
     label_art: Option<(String, Art)>,
@@ -120,6 +174,31 @@ impl Overlay {
         // rgba(6, 8, 14) в BGRA
         dim.set_pixels(&[14, 8, 6, 255]);
 
+        // готовый затемнённый фон: перерисовываем только изменившиеся области
+        let dim_bg = Dib::new(width, height).ok_or("не удалось создать фон затемнения")?;
+        unsafe {
+            let _ = BitBlt(dim_bg.hdc, 0, 0, width, height, Some(base.hdc), 0, 0, SRCCOPY);
+            let blend = BLENDFUNCTION {
+                BlendOp: 0,
+                BlendFlags: 0,
+                SourceConstantAlpha: 158,
+                AlphaFormat: 0,
+            };
+            let _ = AlphaBlend(
+                dim_bg.hdc,
+                0,
+                0,
+                width,
+                height,
+                dim.hdc,
+                0,
+                0,
+                1,
+                1,
+                blend,
+            );
+        }
+
         let hwnd = create_overlay_window(vx, vy, width, height)?;
         let dpi = unsafe { GetDpiForSystem() };
 
@@ -129,7 +208,6 @@ impl Overlay {
             height,
             base,
             back,
-            dim,
             mode: Mode::Armed,
             anchor: (0, 0),
             sel: None,
@@ -139,6 +217,15 @@ impl Overlay {
             palette_pos: (0, 0),
             m: Metrics::new(dpi),
             beam: None,
+            beam_sel: None,
+            beam_at: None,
+            beam_dirty: false,
+            dim_bg,
+            prev_sel: None,
+            prev_label: None,
+            prev_beam: None,
+            prev_mode: Mode::Armed,
+            paint_max_ms: 0.0,
             panel_art: None,
             palette_art: None,
             label_art: None,
@@ -165,8 +252,36 @@ impl Overlay {
     fn update_select(&mut self, x: i32, y: i32) {
         let r = Rect::from_points(self.anchor.0, self.anchor.1, x, y).clamp(self.width, self.height);
         self.sel = Some(r);
-        self.rebuild_beam();
+        self.maybe_rebuild_beam(false);
         self.invalidate();
+    }
+
+    /// Пересчёт луча ограничен по частоте: при быстрой протяжке он обновляется не чаще
+    /// ~20 раз в секунду, на отпускании кнопки — всегда точно.
+    fn maybe_rebuild_beam(&mut self, force: bool) {
+        let sel = match self.sel {
+            Some(sel) if sel.w >= 4 && sel.h >= 4 => sel,
+            _ => {
+                self.beam = None;
+                self.beam_sel = None;
+                self.beam_dirty = true;
+                return;
+            }
+        };
+        if !force {
+            if self.beam_sel == Some(sel) {
+                return;
+            }
+            if let Some(at) = self.beam_at {
+                if at.elapsed().as_millis() < 45 {
+                    return;
+                }
+            }
+        }
+        self.rebuild_beam();
+        self.beam_dirty = true;
+        self.beam_sel = Some(sel);
+        self.beam_at = Some(std::time::Instant::now());
     }
 
     fn rebuild_beam(&mut self) {
@@ -267,65 +382,102 @@ impl Overlay {
         }
     }
 
-    fn compose(&mut self, icons: &Icons, color: u32, selected: usize) {
+    /// Рисует кадр и возвращает область, которую нужно перенести на экран.
+    fn compose(&mut self, icons: &Icons, color: u32, selected: usize) -> Rect {
+        let full = Rect {
+            x: 0,
+            y: 0,
+            w: self.width,
+            h: self.height,
+        };
+
+        // метка размера
+        let mut label_rect: Option<Rect> = None;
+        if let Some(r) = self.sel {
+            if r.w > 0 && r.h > 0 {
+                let text = format!("{} × {}", r.w, r.h);
+                self.ensure_label(&text);
+                if let Some((_, art)) = &self.label_art {
+                    let lx = r.x.clamp(0, (self.width - art.w).max(0));
+                    let ly = (r.y - art.h - self.m.px(6.0)).clamp(0, (self.height - art.h).max(0));
+                    label_rect = Some(Rect {
+                        x: lx,
+                        y: ly,
+                        w: art.w,
+                        h: art.h,
+                    });
+                }
+            }
+        }
+
+        let beam_box = self.beam.as_ref().map(|b| Rect {
+            x: b.x,
+            y: b.y,
+            w: b.w,
+            h: b.h,
+        });
+
+        // при протяжке перерисовываем только изменившиеся куски
+        let region = if self.mode == Mode::Selecting && self.prev_mode == Mode::Selecting {
+            let mut acc = union_rect(expand_rect(self.sel), expand_rect(label_rect));
+            acc = union_rect(acc, expand_rect(self.prev_sel));
+            acc = union_rect(acc, expand_rect(self.prev_label));
+            if self.beam_dirty {
+                acc = union_rect(acc, expand_rect(beam_box));
+                acc = union_rect(acc, expand_rect(self.prev_beam));
+            }
+            intersect_rect(acc.unwrap_or(full), full).unwrap_or(full)
+        } else {
+            full
+        };
+        self.beam_dirty = false;
+
         unsafe {
             let _ = BitBlt(
                 self.back.hdc,
-                0,
-                0,
-                self.width,
-                self.height,
-                Some(self.base.hdc),
-                0,
-                0,
+                region.x,
+                region.y,
+                region.w,
+                region.h,
+                Some(self.dim_bg.hdc),
+                region.x,
+                region.y,
                 SRCCOPY,
             );
-            let blend = BLENDFUNCTION {
-                BlendOp: 0,
-                BlendFlags: 0,
-                SourceConstantAlpha: 158,
-                AlphaFormat: 0,
-            };
-            let _ = AlphaBlend(
-                self.back.hdc,
-                0,
-                0,
-                self.width,
-                self.height,
-                self.dim.hdc,
-                0,
-                0,
-                1,
-                1,
-                blend,
-            );
 
-            // луч: готовые пиксели (затемнение + свет), кладём копией
             if let Some(beam) = &self.beam {
-                let _ = BitBlt(
-                    self.back.hdc,
-                    beam.x,
-                    beam.y,
-                    beam.w,
-                    beam.h,
-                    Some(beam.dib.hdc),
-                    0,
-                    0,
-                    SRCCOPY,
-                );
+                let box_ = Rect {
+                    x: beam.x,
+                    y: beam.y,
+                    w: beam.w,
+                    h: beam.h,
+                };
+                if let Some(rc) = intersect_rect(box_, region) {
+                    let _ = BitBlt(
+                        self.back.hdc,
+                        rc.x,
+                        rc.y,
+                        rc.w,
+                        rc.h,
+                        Some(beam.dib.hdc),
+                        rc.x - beam.x,
+                        rc.y - beam.y,
+                        SRCCOPY,
+                    );
+                }
             }
 
             if let Some(r) = self.sel {
-                if r.w > 0 && r.h > 0 {
+                if let Some(rc) = intersect_rect(r, region) {
                     let _ = BitBlt(
                         self.back.hdc,
-                        r.x,
-                        r.y,
-                        r.w,
-                        r.h,
+                        rc.x,
+                        rc.y,
+                        rc.w,
+                        rc.h,
                         Some(self.base.hdc),
-                        r.x,
-                        r.y,
+                        rc.x,
+                        rc.y,
                         SRCCOPY,
                     );
                 }
@@ -343,13 +495,8 @@ impl Overlay {
                             ui::BORDER,
                             stroke,
                         );
-                        let text = format!("{} × {}", r.w, r.h);
-                        self.ensure_label(&text);
-                        if let Some((_, art)) = &self.label_art {
-                            let lx = r.x.clamp(0, (self.width - art.w).max(0));
-                            let ly = (r.y - art.h - self.m.px(6.0))
-                                .clamp(0, (self.height - art.h).max(0));
-                            g.draw_image(art.bmp, lx, ly, art.w, art.h);
+                        if let (Some(lr), Some((_, art))) = (label_rect, &self.label_art) {
+                            g.draw_image(art.bmp, lr.x, lr.y, art.w, art.h);
                         }
                     }
                 }
@@ -372,6 +519,12 @@ impl Overlay {
                 }
             }
         }
+
+        self.prev_sel = self.sel;
+        self.prev_label = label_rect;
+        self.prev_beam = beam_box;
+        self.prev_mode = self.mode;
+        region
     }
 }
 
@@ -523,6 +676,12 @@ impl App {
 
     fn close_overlay(&mut self) {
         if let Some(overlay) = self.overlay.take() {
+            if overlay.paint_max_ms > 0.0 {
+                log::info(&format!(
+                    "кадр: макс {:.1} мс",
+                    overlay.paint_max_ms
+                ));
+            }
             unsafe {
                 let _ = DestroyWindow(overlay.hwnd);
             }
@@ -750,6 +909,7 @@ impl App {
                             overlay.m,
                         );
                         overlay.panel_art = None;
+                        overlay.maybe_rebuild_beam(true);
                         overlay.invalidate();
                         log::info(&format!("выделено {}×{}", sel.w, sel.h));
                     }
@@ -796,28 +956,33 @@ impl App {
     }
 
     pub fn paint(&mut self, hwnd: HWND) {
+        let started = std::time::Instant::now();
         let color = self.cfg.color_argb();
         let selected = self.cfg.color_index();
         let icons = &self.icons;
         let Some(overlay) = self.overlay.as_mut() else {
             return;
         };
-        overlay.compose(icons, color, selected);
+        let region = overlay.compose(icons, color, selected);
         unsafe {
             let mut paint = PAINTSTRUCT::default();
             let dc = BeginPaint(hwnd, &mut paint);
             let _ = BitBlt(
                 dc,
-                0,
-                0,
-                overlay.width,
-                overlay.height,
+                region.x,
+                region.y,
+                region.w,
+                region.h,
                 Some(overlay.back.hdc),
-                0,
-                0,
+                region.x,
+                region.y,
                 SRCCOPY,
             );
             let _ = EndPaint(hwnd, &paint);
+        }
+        let ms = started.elapsed().as_secs_f32() * 1000.0;
+        if ms > overlay.paint_max_ms {
+            overlay.paint_max_ms = ms;
         }
     }
 
@@ -968,8 +1133,8 @@ pub fn build_beam(
     let cx = sel.x as f32 + sel.w as f32 / 2.0;
     let cy = sel.y as f32 + sel.h as f32 / 2.0;
 
-    // источник чуть за верхней кромкой экрана, ближайший по горизонтали
-    let from_left = cx < width as f32 / 2.0;
+    // источник — дальний верхний угол: луч идёт через весь кадр к выделению
+    let from_left = cx >= width as f32 / 2.0;
     let ox = if from_left {
         -m.f(110.0)
     } else {
@@ -985,8 +1150,8 @@ pub fn build_beam(
     }
     let (ux, uy) = (dx / len, dy / len);
 
-    let w0 = m.f(18.0);
-    let w1 = m.f(40.0);
+    let w0 = m.f(26.0);
+    let w1 = m.f(64.0);
     let spill = 1.045f32;
 
     // габариты: источник и сечение луча при t = spill
@@ -1159,5 +1324,7 @@ pub fn preview_beam(src: &std::path::Path, dst: &std::path::Path) -> bool {
     )
     .is_ok()
 }
+
+
 
 
