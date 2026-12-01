@@ -64,7 +64,7 @@ impl Metrics {
         self.px(16.0)
     }
     pub fn panel_radius(&self) -> f32 {
-        self.f(17.0)
+        self.f(4.0)
     }
     pub fn btn_radius(&self) -> f32 {
         self.f(7.0)
@@ -73,7 +73,7 @@ impl Metrics {
         self.f(5.0)
     }
     pub fn panel_margin(&self) -> i32 {
-        self.px(48.0)
+        self.px(4.0)
     }
     pub fn panel_w(&self) -> i32 {
         self.pad() * 2 + self.btn() * 8 + self.swatch() + self.gap() * 8
@@ -107,7 +107,7 @@ impl Metrics {
         self.f(1.0).max(1.0)
     }
     pub fn label_font(&self) -> f32 {
-        self.f(10.0)
+        self.f(11.0)
     }
     pub fn label_pad_x(&self) -> i32 {
         self.px(7.0)
@@ -487,22 +487,6 @@ pub fn render_panel(icons: &Icons, hover: Option<usize>, color: u32, m: Metrics)
     let ox = margin as f32;
     let oy = margin as f32;
     let radius = m.panel_radius();
-    let shadow_offset = m.f(12.0);
-
-    for i in (0..18).rev() {
-        let e = m.f(i as f32 * 1.35) + m.f(2.0);
-        let t = 1.0 - i as f32 / 18.0;
-        let alpha = (t.powi(2) * 0.085 * 255.0) as u32;
-        g.fill_round(
-            ox - e,
-            oy - e + shadow_offset,
-            pw as f32 + e * 2.0,
-            ph as f32 + e * 2.0,
-            radius + e,
-            alpha << 24,
-        );
-    }
-
     g.fill_round(ox, oy, pw as f32, ph as f32, radius, BG);
 
     for i in 0..9usize {
