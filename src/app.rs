@@ -559,13 +559,17 @@ fn panel_position(sel: Rect, screen_w: i32, screen_h: i32, m: Metrics) -> (i32, 
 }
 
 fn palette_position(panel: (i32, i32), screen_w: i32, screen_h: i32, m: Metrics) -> (i32, i32) {
-    let (pw, ph) = (m.panel_w(), m.panel_h());
     let (w, h) = (m.pal_w(), m.pal_h());
     let gap = m.px(8.0);
-    let x = (panel.0 + pw - w).clamp(0, (screen_w - w).max(0));
+
+    // по центру над кнопкой выбора цвета
+    let (bx, _, bw, _) = ui::panel_button_rect(m, 4);
+    let center = panel.0 + bx + bw / 2;
+    let x = (center - w / 2).clamp(0, (screen_w - w).max(0));
+
     let mut y = panel.1 - h - gap;
     if y < 0 {
-        y = (panel.1 + ph + gap).min((screen_h - h).max(0));
+        y = (panel.1 + m.panel_h() + gap).min((screen_h - h).max(0));
     }
     (x, y)
 }
