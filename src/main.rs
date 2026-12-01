@@ -3,6 +3,7 @@
 
 mod app;
 mod autostart;
+mod beam;
 mod capture;
 mod clipboard;
 mod config;
@@ -72,7 +73,7 @@ fn main() {
         let src = args.get(pos + 1).map(std::path::PathBuf::from);
         let dst = args.get(pos + 2).map(std::path::PathBuf::from);
         let ok = match (src, dst) {
-            (Some(src), Some(dst)) => app::preview_beam(&src, &dst),
+            (Some(src), Some(dst)) => beam::preview(&src, &dst, beam::LOOK),
             _ => false,
         };
         std::process::exit(if ok { 0 } else { 1 });

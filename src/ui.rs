@@ -1,14 +1,14 @@
 use std::ptr::null_mut;
 
-use windows::Win32::Graphics::Gdi::HDC;
+use windows::Win32::Graphics::Gdi::{HDC, HRGN};
 use windows::Win32::Graphics::GdiPlus::{
-    CompositingModeSourceOver, FillModeAlternate, GdipAddPathArc, GdipClosePathFigure,
-    GdipCreateBitmapFromScan0, GdipCreateFont, GdipCreateFontFamilyFromName, GdipCreateFromHDC,
-    GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill, GdipCreateStringFormat, GdipDeleteBrush,
-    GdipDeleteFont, GdipDeleteFontFamily, GdipDeleteGraphics, GdipDeletePath, GdipDeletePen,
-    GdipDeleteStringFormat, GdipDisposeImage, GdipDrawImageRectI, GdipDrawPath, GdipDrawString,
-    GdipFillPath, GdipGetImageGraphicsContext, GdipMeasureString, GdipSetCompositingMode,
-    GdipSetInterpolationMode, GdipSetPixelOffsetMode, GdipSetSmoothingMode,
+    CombineModeReplace, CompositingModeSourceOver, FillModeAlternate, GdipAddPathArc,
+    GdipClosePathFigure, GdipCreateBitmapFromScan0, GdipCreateFont, GdipCreateFontFamilyFromName,
+    GdipCreateFromHDC, GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill, GdipCreateStringFormat,
+    GdipDeleteBrush, GdipDeleteFont, GdipDeleteFontFamily, GdipDeleteGraphics, GdipDeletePath,
+    GdipDeletePen, GdipDeleteStringFormat, GdipDisposeImage, GdipDrawImageRectI, GdipDrawPath,
+    GdipDrawString, GdipFillPath, GdipGetImageGraphicsContext, GdipMeasureString, GdipSetClipHrgn,
+    GdipSetCompositingMode, GdipSetInterpolationMode, GdipSetPixelOffsetMode, GdipSetSmoothingMode,
     GdipSetStringFormatAlign, GdipSetStringFormatFlags, GdipSetStringFormatLineAlign,
     GdipSetTextRenderingHint, GdiplusShutdown, GdiplusStartup, GdiplusStartupInput,
     GdiplusStartupOutput, GpBitmap, GpBrush, GpFont, GpFontFamily, GpGraphics, GpPath, GpPen,
@@ -311,6 +311,13 @@ impl Canvas {
                 let _ = GdipDrawPath(self.g, pen, path);
                 let _ = GdipDeletePen(pen);
             }
+        }
+    }
+
+    /// Limits further drawing to a GDI region (the region is copied).
+    pub fn clip(&self, rgn: HRGN) {
+        unsafe {
+            let _ = GdipSetClipHrgn(self.g, rgn, CombineModeReplace);
         }
     }
 

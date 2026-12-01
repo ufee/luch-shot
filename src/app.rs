@@ -1,8 +1,9 @@
 use std::cell::{Cell, RefCell};
 
-use windows::Win32::Foundation::{HINSTANCE, HWND};
+use windows::Win32::Foundation::{HINSTANCE, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
-    AlphaBlend, BLENDFUNCTION, BeginPaint, BitBlt, EndPaint, InvalidateRect, PAINTSTRUCT, SRCCOPY,
+    BeginPaint, BitBlt, DeleteObject, EndPaint, ExtCreateRegion, GdiFlush, HRGN, InvalidateRect,
+    PAINTSTRUCT, RDH_RECTANGLES, RGNDATA, RGNDATAHEADER, SRCCOPY, SelectClipRgn,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -16,6 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ShowWindow, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
+use crate::beam::{self, Beam};
 use crate::capture::{self, Frame, Rect};
 use crate::config::Config;
 use crate::log;
@@ -64,51 +66,120 @@ pub enum Mode {
     Palette,
 }
 
-/// Light beam: a ready-made translucent image (premultiplied ARGB) and its place on the screen.
-pub struct BeamLayer {
-    pub x: i32,
-    pub y: i32,
-    pub w: i32,
-    pub h: i32,
-    pub dib: Dib,
+/// What the screen shows: the selection, its beam and its size label.
+#[derive(Clone, Copy, Default)]
+struct Shown {
+    sel: Option<Rect>,
+    beam: Option<Beam>,
+    label: Option<Rect>,
 }
 
-// BGRA: warm light RGB(255, 250, 240)
-const BEAM_WARM: [f32; 3] = [240.0, 250.0, 255.0];
-const BEAM_STRENGTH: f32 = 0.24;
-const BEAM_REVEAL: f32 = 0.50;
-const BEAM_SOFT: f32 = 0.45;
+/// While dragging, changes are tracked in bands of this many rows.
+const BAND: i32 = 16;
+/// Margin around the selection edge that the border and antialiasing touch.
+const EDGE_PAD: i32 = 4;
 
-fn union_rect(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
-    match (a, b) {
-        (Some(a), Some(b)) => {
-            let x = a.x.min(b.x);
-            let y = a.y.min(b.y);
-            let right = (a.x + a.w).max(b.x + b.w);
-            let bottom = (a.y + a.h).max(b.y + b.h);
-            Some(Rect {
-                x,
-                y,
-                w: right - x,
-                h: bottom - y,
-            })
-        }
-        (Some(a), None) => Some(a),
-        (None, Some(b)) => Some(b),
-        (None, None) => None,
+fn grow(r: Rect, by: i32) -> Rect {
+    Rect {
+        x: r.x - by,
+        y: r.y - by,
+        w: r.w + by * 2,
+        h: r.h + by * 2,
     }
 }
 
-fn expand_rect(r: Option<Rect>) -> Option<Rect> {
-    r.map(|r| Rect {
-        x: r.x - 4,
-        y: r.y - 4,
-        w: r.w + 8,
-        h: r.h + 8,
+/// Adds `[a, b)` to a set of intervals.
+fn add_span(spans: &mut Vec<(i32, i32)>, a: i32, b: i32) {
+    if a < b {
+        spans.push((a, b));
+    }
+}
+
+/// Sorts and merges overlapping or touching intervals.
+fn merge_spans(spans: &mut Vec<(i32, i32)>) {
+    spans.sort_unstable();
+    let mut out: Vec<(i32, i32)> = Vec::with_capacity(spans.len());
+    for &(a, b) in spans.iter() {
+        match out.last_mut() {
+            Some(last) if a <= last.1 => last.1 = last.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    *spans = out;
+}
+
+/// Removes `[a, b)` from a set of intervals.
+fn cut_span(spans: &mut Vec<(i32, i32)>, a: i32, b: i32) {
+    let mut out = Vec::with_capacity(spans.len() + 1);
+    for &(s, e) in spans.iter() {
+        if e <= a || s >= b {
+            out.push((s, e));
+        } else {
+            if s < a {
+                out.push((s, a));
+            }
+            if e > b {
+                out.push((b, e));
+            }
+        }
+    }
+    *spans = out;
+}
+
+/// A GDI region from a list of rectangles; the caller deletes it.
+fn region(rects: &[Rect]) -> HRGN {
+    // RGNDATAHEADER is 32 bytes: exactly two RECTs
+    let mut buf = vec![RECT::default(); rects.len() + 2];
+    let mut bound = RECT {
+        left: i32::MAX,
+        top: i32::MAX,
+        right: i32::MIN,
+        bottom: i32::MIN,
+    };
+    for (i, r) in rects.iter().enumerate() {
+        let rc = RECT {
+            left: r.x,
+            top: r.y,
+            right: r.x + r.w,
+            bottom: r.y + r.h,
+        };
+        bound.left = bound.left.min(rc.left);
+        bound.top = bound.top.min(rc.top);
+        bound.right = bound.right.max(rc.right);
+        bound.bottom = bound.bottom.max(rc.bottom);
+        buf[i + 2] = rc;
+    }
+    let header = RGNDATAHEADER {
+        dwSize: std::mem::size_of::<RGNDATAHEADER>() as u32,
+        iType: RDH_RECTANGLES,
+        nCount: rects.len() as u32,
+        nRgnSize: (rects.len() * std::mem::size_of::<RECT>()) as u32,
+        rcBound: bound,
+    };
+    unsafe {
+        std::ptr::write_unaligned(buf.as_mut_ptr() as *mut RGNDATAHEADER, header);
+        ExtCreateRegion(
+            None,
+            (buf.len() * std::mem::size_of::<RECT>()) as u32,
+            buf.as_ptr() as *const RGNDATA,
+        )
+    }
+}
+
+fn bounds(rects: &[Rect]) -> Option<Rect> {
+    let x0 = rects.iter().map(|r| r.x).min()?;
+    let y0 = rects.iter().map(|r| r.y).min()?;
+    let x1 = rects.iter().map(|r| r.x + r.w).max()?;
+    let y1 = rects.iter().map(|r| r.y + r.h).max()?;
+    Some(Rect {
+        x: x0,
+        y: y0,
+        w: x1 - x0,
+        h: y1 - y0,
     })
 }
 
-fn intersect_rect(a: Rect, b: Rect) -> Option<Rect> {
+pub fn intersect_rect(a: Rect, b: Rect) -> Option<Rect> {
     let x = a.x.max(b.x);
     let y = a.y.max(b.y);
     let right = (a.x + a.w).min(b.x + b.w);
@@ -125,9 +196,62 @@ fn intersect_rect(a: Rect, b: Rect) -> Option<Rect> {
     }
 }
 
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+/// Overlay timings, written to the log when the overlay closes.
+struct Perf {
+    started: std::time::Instant,
+    grab_ms: f32,
+    shown_ms: Option<f32>,
+    paint_ms: Vec<f32>,
+    beam_ms: Vec<f32>,
+    drag_gap_ms: Vec<f32>,
+    drag_px: u64,
+    last_drag_paint: Option<std::time::Instant>,
+}
+
+impl Perf {
+    fn new(started: std::time::Instant, grab_ms: f32) -> Perf {
+        Perf {
+            started,
+            grab_ms,
+            shown_ms: None,
+            paint_ms: Vec::new(),
+            beam_ms: Vec::new(),
+            drag_gap_ms: Vec::new(),
+            drag_px: 0,
+            last_drag_paint: None,
+        }
+    }
+
+    /// "n, avg, p95, max" of a sample set.
+    fn summary(v: &[f32]) -> String {
+        if v.is_empty() {
+            return "0".to_string();
+        }
+        let mut s = v.to_vec();
+        s.sort_by(f32::total_cmp);
+        let avg = s.iter().sum::<f32>() / s.len() as f32;
+        let p95 = s[((s.len() - 1) as f32 * 0.95) as usize];
+        format!(
+            "{} шт, сред {avg:.2}, p95 {p95:.2}, макс {:.2} мс",
+            s.len(),
+            s[s.len() - 1]
+        )
+    }
+
+    fn report(&self) -> String {
+        let drag_frames = self.drag_gap_ms.len() as u64 + 1;
+        format!(
+            "кадр: {}; интервал при выделении: {}; перерисовка при выделении: {:.2} Мпикс/кадр; луч: {}",
+            Self::summary(&self.paint_ms),
+            Self::summary(&self.drag_gap_ms),
+            self.drag_px as f64 / drag_frames as f64 / 1e6,
+            Self::summary(&self.beam_ms),
+        )
+    }
+}
+
+fn ms_since(t: std::time::Instant) -> f32 {
+    t.elapsed().as_secs_f32() * 1000.0
 }
 
 pub struct Overlay {
@@ -144,57 +268,30 @@ pub struct Overlay {
     pub panel_pos: (i32, i32),
     pub palette_pos: (i32, i32),
     pub m: Metrics,
-    pub beam: Option<BeamLayer>,
-    beam_sel: Option<Rect>,
-    beam_at: Option<std::time::Instant>,
-    beam_dirty: bool,
     dim_bg: Dib,
-    prev_sel: Option<Rect>,
-    prev_label: Option<Rect>,
-    prev_beam: Option<Rect>,
-    prev_mode: Mode,
-    paint_max_ms: f32,
+    /// What the back buffer shows now.
+    shown: Shown,
+    /// Repaint everything on the next frame.
+    full: bool,
+    /// Extra areas to repaint on the next frame (panel, palette).
+    marks: Vec<Rect>,
+    perf: Perf,
     panel_art: Option<(Option<usize>, u32, Art)>,
     palette_art: Option<(usize, Art)>,
     label_art: Option<(String, Art)>,
 }
 
 impl Overlay {
-    fn open() -> Result<Overlay, String> {
-        let (pixels, width, height) = capture::grab()?;
+    fn open(started: std::time::Instant) -> Result<Overlay, String> {
+        let base = capture::grab()?;
+        let (width, height) = (base.w, base.h);
+        let grab_ms = ms_since(started);
         let (vx, vy, _, _) = crate::winutil::screen_bounds();
 
-        let mut base = Dib::new(width, height).ok_or("не удалось создать буфер снимка")?;
-        base.set_pixels(&pixels);
-        drop(pixels);
-
         let back = Dib::new(width, height).ok_or("не удалось создать буфер отрисовки")?;
-        let mut dim = Dib::new(1, 1).ok_or("не удалось создать затемнение")?;
-        // rgba(6, 8, 14) as BGRA
-        dim.set_pixels(&[14, 8, 6, 255]);
-
         // ready-made dimmed background: only the changed regions are redrawn
-        let dim_bg = Dib::new(width, height).ok_or("не удалось создать фон затемнения")?;
-        unsafe {
-            let _ = BitBlt(
-                dim_bg.hdc,
-                0,
-                0,
-                width,
-                height,
-                Some(base.hdc),
-                0,
-                0,
-                SRCCOPY,
-            );
-            let blend = BLENDFUNCTION {
-                BlendOp: 0,
-                BlendFlags: 0,
-                SourceConstantAlpha: 158,
-                AlphaFormat: 0,
-            };
-            let _ = AlphaBlend(dim_bg.hdc, 0, 0, width, height, dim.hdc, 0, 0, 1, 1, blend);
-        }
+        let mut dim_bg = Dib::new(width, height).ok_or("не удалось создать фон затемнения")?;
+        beam::dim_into(base.as_slice(), dim_bg.as_mut_slice());
 
         let hwnd = create_overlay_window(vx, vy, width, height)?;
         let dpi = unsafe { GetDpiForSystem() };
@@ -213,16 +310,11 @@ impl Overlay {
             panel_pos: (0, 0),
             palette_pos: (0, 0),
             m: Metrics::new(dpi),
-            beam: None,
-            beam_sel: None,
-            beam_at: None,
-            beam_dirty: false,
             dim_bg,
-            prev_sel: None,
-            prev_label: None,
-            prev_beam: None,
-            prev_mode: Mode::Armed,
-            paint_max_ms: 0.0,
+            shown: Shown::default(),
+            full: true,
+            marks: Vec::new(),
+            perf: Perf::new(started, grab_ms),
             panel_art: None,
             palette_art: None,
             label_art: None,
@@ -235,7 +327,31 @@ impl Overlay {
         }
     }
 
+    /// Repaints the panel and the palette areas (their content or visibility changed).
+    fn mark_ui(&mut self) {
+        let pm = self.m.panel_margin();
+        let (px, py) = self.panel_pos;
+        self.marks.push(Rect {
+            x: px - pm,
+            y: py - pm,
+            w: self.m.panel_w() + pm * 2,
+            h: self.m.panel_h() + pm * 2,
+        });
+        let am = self.m.pal_margin();
+        let (ax, ay) = self.palette_pos;
+        self.marks.push(Rect {
+            x: ax - am,
+            y: ay - am,
+            w: self.m.pal_w() + am * 2,
+            h: self.m.pal_h() + am * 2,
+        });
+        self.invalidate();
+    }
+
     fn begin_select(&mut self, x: i32, y: i32) {
+        if matches!(self.mode, Mode::Selected | Mode::Palette) {
+            self.mark_ui();
+        }
         self.mode = Mode::Selecting;
         self.anchor = (x, y);
         self.sel = Some(Rect { x, y, w: 0, h: 0 });
@@ -249,64 +365,10 @@ impl Overlay {
     fn update_select(&mut self, x: i32, y: i32) {
         let r =
             Rect::from_points(self.anchor.0, self.anchor.1, x, y).clamp(self.width, self.height);
-        self.sel = Some(r);
-        self.maybe_rebuild_beam(false);
-        self.invalidate();
-    }
-
-    /// Beam recalculation is rate-limited: during a fast drag it updates at most
-    /// ~20 times per second, and always exactly on button release.
-    fn maybe_rebuild_beam(&mut self, force: bool) {
-        let sel = match self.sel {
-            Some(sel) if sel.w >= 4 && sel.h >= 4 => sel,
-            _ => {
-                self.beam = None;
-                self.beam_sel = None;
-                self.beam_dirty = true;
-                return;
-            }
-        };
-        if !force {
-            if self.beam_sel == Some(sel) {
-                return;
-            }
-            if let Some(at) = self.beam_at
-                && at.elapsed().as_millis() < 45
-            {
-                return;
-            }
+        if self.sel != Some(r) {
+            self.sel = Some(r);
+            self.invalidate();
         }
-        self.rebuild_beam();
-        self.beam_dirty = true;
-        self.beam_sel = Some(sel);
-        self.beam_at = Some(std::time::Instant::now());
-    }
-
-    fn rebuild_beam(&mut self) {
-        let sel = match self.sel {
-            Some(sel) if sel.w >= 4 && sel.h >= 4 => sel,
-            _ => {
-                self.beam = None;
-                return;
-            }
-        };
-        let Some(img) = build_beam(self.base.as_slice(), self.width, self.height, sel, self.m)
-        else {
-            self.beam = None;
-            return;
-        };
-        let Some(mut dib) = Dib::new(img.w, img.h) else {
-            self.beam = None;
-            return;
-        };
-        dib.set_pixels(&img.bgra);
-        self.beam = Some(BeamLayer {
-            x: img.x,
-            y: img.y,
-            w: img.w,
-            h: img.h,
-            dib,
-        });
     }
 
     fn hit_panel(&self, x: i32, y: i32) -> Option<usize> {
@@ -358,7 +420,7 @@ impl Overlay {
     fn ensure_palette(&mut self, selected: usize) {
         let key = (selected, self.swatch_hover);
         let stale = match &self.palette_art {
-            Some((_, _)) => false,
+            Some((s, _)) => *s != selected,
             None => true,
         };
         if stale {
@@ -376,8 +438,8 @@ impl Overlay {
         }
     }
 
-    /// Draws the frame and returns the region that must be copied to the screen.
-    fn compose(&mut self, icons: &Icons, color: u32, selected: usize) -> Rect {
+    /// Draws the frame and returns the areas that must be copied to the screen.
+    fn compose(&mut self, icons: &Icons, color: u32, selected: usize) -> Vec<Rect> {
         let full = Rect {
             x: 0,
             y: 0,
@@ -405,80 +467,55 @@ impl Overlay {
             }
         }
 
-        let beam_box = self.beam.as_ref().map(|b| Rect {
-            x: b.x,
-            y: b.y,
-            w: b.w,
-            h: b.h,
-        });
-
-        // while dragging, redraw only the changed pieces
-        let region = if self.mode == Mode::Selecting && self.prev_mode == Mode::Selecting {
-            let mut acc = union_rect(expand_rect(self.sel), expand_rect(label_rect));
-            acc = union_rect(acc, expand_rect(self.prev_sel));
-            acc = union_rect(acc, expand_rect(self.prev_label));
-            if self.beam_dirty {
-                acc = union_rect(acc, expand_rect(beam_box));
-                acc = union_rect(acc, expand_rect(self.prev_beam));
-            }
-            intersect_rect(acc.unwrap_or(full), full).unwrap_or(full)
-        } else {
-            full
+        let sel = self.sel.filter(|r| r.w > 0 && r.h > 0);
+        let now = Shown {
+            sel,
+            beam: sel.and_then(|s| Beam::new(s, self.width, self.height, self.m)),
+            label: label_rect,
         };
-        self.beam_dirty = false;
 
+        let mut dirty = if self.full {
+            vec![full]
+        } else {
+            let mut d = self.changes(&self.shown, &now);
+            d.extend(self.marks.iter().filter_map(|&r| intersect_rect(r, full)));
+            d
+        };
+        self.full = false;
+        self.marks.clear();
+        self.shown = now;
+        dirty.retain(|r| r.w > 0 && r.h > 0);
+        if dirty.is_empty() {
+            return Vec::new();
+        }
+
+        let started = std::time::Instant::now();
         unsafe {
-            let _ = BitBlt(
-                self.back.hdc,
-                region.x,
-                region.y,
-                region.w,
-                region.h,
-                Some(self.dim_bg.hdc),
-                region.x,
-                region.y,
-                SRCCOPY,
+            // GDI may still hold queued drawing on the back buffer
+            let _ = GdiFlush();
+        }
+        let width = self.width;
+        let out = self.back.as_mut_slice();
+        for r in &dirty {
+            beam::paint(
+                out,
+                self.base.as_slice(),
+                self.dim_bg.as_slice(),
+                width,
+                *r,
+                now.beam.as_ref(),
+                sel,
             );
+        }
+        if now.beam.is_some() {
+            self.perf.beam_ms.push(ms_since(started));
+        }
 
-            if let Some(beam) = &self.beam {
-                let box_ = Rect {
-                    x: beam.x,
-                    y: beam.y,
-                    w: beam.w,
-                    h: beam.h,
-                };
-                if let Some(rc) = intersect_rect(box_, region) {
-                    let _ = BitBlt(
-                        self.back.hdc,
-                        rc.x,
-                        rc.y,
-                        rc.w,
-                        rc.h,
-                        Some(beam.dib.hdc),
-                        rc.x - beam.x,
-                        rc.y - beam.y,
-                        SRCCOPY,
-                    );
-                }
-            }
-
-            if let Some(r) = self.sel
-                && let Some(rc) = intersect_rect(r, region)
-            {
-                let _ = BitBlt(
-                    self.back.hdc,
-                    rc.x,
-                    rc.y,
-                    rc.w,
-                    rc.h,
-                    Some(self.base.hdc),
-                    rc.x,
-                    rc.y,
-                    SRCCOPY,
-                );
-            }
-
+        let rgn = region(&dirty);
+        unsafe {
             if let Some(g) = ui::Canvas::from_hdc(self.back.hdc) {
+                // the layers are drawn only over the repainted areas
+                g.clip(rgn);
                 if let Some(r) = self.sel
                     && r.w > 0
                     && r.h > 0
@@ -514,13 +551,72 @@ impl Overlay {
                     }
                 }
             }
+            let _ = DeleteObject(rgn.into());
         }
+        dirty
+    }
 
-        self.prev_sel = self.sel;
-        self.prev_label = label_rect;
-        self.prev_beam = beam_box;
-        self.prev_mode = self.mode;
-        region
+    /// Areas that differ between two frames. The selection interior that both frames
+    /// share is skipped: it shows the same snapshot pixels.
+    fn changes(&self, a: &Shown, b: &Shown) -> Vec<Rect> {
+        if a.sel == b.sel && a.label == b.label {
+            return Vec::new();
+        }
+        let keep = match (a.sel, b.sel) {
+            (Some(p), Some(q)) => intersect_rect(grow(p, -EDGE_PAD), grow(q, -EDGE_PAD)),
+            _ => None,
+        };
+        let mut rects = Vec::new();
+        let mut spans: Vec<(i32, i32)> = Vec::new();
+        for y0 in (0..self.height).step_by(BAND as usize) {
+            let y1 = (y0 + BAND).min(self.height);
+            spans.clear();
+            for s in [a, b] {
+                if let Some(beam) = &s.beam {
+                    let (mut lo, mut hi) = (i32::MAX, i32::MIN);
+                    for y in y0..y1 {
+                        if let Some((s0, s1)) = beam.span(y) {
+                            lo = lo.min(s0);
+                            hi = hi.max(s1);
+                        }
+                    }
+                    add_span(&mut spans, lo, hi);
+                }
+                if let Some(r) = s.sel.map(|r| grow(r, EDGE_PAD))
+                    && r.y < y1
+                    && r.y + r.h > y0
+                {
+                    add_span(&mut spans, r.x, r.x + r.w);
+                }
+            }
+            if let Some(k) = keep
+                && k.y <= y0
+                && k.y + k.h >= y1
+            {
+                cut_span(&mut spans, k.x, k.x + k.w);
+            }
+            for s in [a, b] {
+                if let Some(r) = s.label.map(|r| grow(r, 1))
+                    && r.y < y1
+                    && r.y + r.h > y0
+                {
+                    add_span(&mut spans, r.x, r.x + r.w);
+                }
+            }
+            merge_spans(&mut spans);
+            for &(x0, x1) in &spans {
+                let (x0, x1) = (x0.max(0), x1.min(self.width));
+                if x0 < x1 {
+                    rects.push(Rect {
+                        x: x0,
+                        y: y0,
+                        w: x1 - x0,
+                        h: y1 - y0,
+                    });
+                }
+            }
+        }
+        rects
     }
 }
 
@@ -660,7 +756,7 @@ impl App {
         if self.overlay.is_some() {
             return;
         }
-        match Overlay::open() {
+        match Overlay::open(std::time::Instant::now()) {
             Ok(overlay) => {
                 let hwnd = overlay.hwnd;
                 self.overlay = Some(overlay);
@@ -684,8 +780,8 @@ impl App {
 
     fn close_overlay(&mut self) {
         if let Some(overlay) = self.overlay.take() {
-            if overlay.paint_max_ms > 0.0 {
-                log::info(&format!("кадр: макс {:.1} мс", overlay.paint_max_ms));
+            if !overlay.perf.paint_ms.is_empty() {
+                log::info(&overlay.perf.report());
             }
             unsafe {
                 let _ = DestroyWindow(overlay.hwnd);
@@ -788,7 +884,7 @@ impl App {
         if let Some(overlay) = self.overlay.as_mut() {
             overlay.mode = Mode::Selected;
             overlay.swatch_hover = None;
-            overlay.invalidate();
+            overlay.mark_ui();
         }
     }
 
@@ -813,7 +909,7 @@ impl App {
             }
             _ => {}
         }
-        overlay.invalidate();
+        overlay.mark_ui();
     }
 
     pub fn cursor_is_pointer(&self, x: i32, y: i32) -> bool {
@@ -842,7 +938,7 @@ impl App {
                 let hover = overlay.hit_panel(x, y);
                 if hover != overlay.hover {
                     overlay.hover = hover;
-                    overlay.invalidate();
+                    overlay.mark_ui();
                 }
             }
             Mode::Palette => {
@@ -850,7 +946,7 @@ impl App {
                 if hover != overlay.swatch_hover {
                     overlay.swatch_hover = hover;
                     overlay.palette_art = None;
-                    overlay.invalidate();
+                    overlay.mark_ui();
                 }
             }
             Mode::Armed => {}
@@ -870,7 +966,7 @@ impl App {
                     // a repeated click on the swatch only closes it.
                     overlay.mode = Mode::Selected;
                     overlay.swatch_hover = None;
-                    overlay.invalidate();
+                    overlay.mark_ui();
                     if index == 4 {
                         None
                     } else {
@@ -880,7 +976,7 @@ impl App {
                     // a click outside the palette closes it; no selection starts
                     overlay.mode = Mode::Selected;
                     overlay.swatch_hover = None;
-                    overlay.invalidate();
+                    overlay.mark_ui();
                     None
                 }
             } else if overlay.mode == Mode::Selected {
@@ -929,8 +1025,7 @@ impl App {
                         overlay.m,
                     );
                     overlay.panel_art = None;
-                    overlay.maybe_rebuild_beam(true);
-                    overlay.invalidate();
+                    overlay.mark_ui();
                     log::info(&format!("выделено {}×{}", sel.w, sel.h));
                 }
                 _ => cancel = true,
@@ -980,26 +1075,60 @@ impl App {
         let Some(overlay) = self.overlay.as_mut() else {
             return;
         };
-        let region = overlay.compose(icons, color, selected);
+        let dirty = overlay.compose(icons, color, selected);
+        let mut drawn = 0u64;
         unsafe {
             let mut paint = PAINTSTRUCT::default();
             let dc = BeginPaint(hwnd, &mut paint);
+            // the back buffer always holds the whole frame: copy what changed, or what
+            // the system asks for when nothing did
+            let rc = paint.rcPaint;
+            let area = if dirty.is_empty() {
+                Rect {
+                    x: rc.left,
+                    y: rc.top,
+                    w: rc.right - rc.left,
+                    h: rc.bottom - rc.top,
+                }
+            } else {
+                let rgn = region(&dirty);
+                SelectClipRgn(dc, Some(rgn));
+                let _ = DeleteObject(rgn.into());
+                drawn = dirty.iter().map(|r| r.w as u64 * r.h as u64).sum();
+                bounds(&dirty).unwrap_or_default()
+            };
             let _ = BitBlt(
                 dc,
-                region.x,
-                region.y,
-                region.w,
-                region.h,
+                area.x,
+                area.y,
+                area.w,
+                area.h,
                 Some(overlay.back.hdc),
-                region.x,
-                region.y,
+                area.x,
+                area.y,
                 SRCCOPY,
             );
             let _ = EndPaint(hwnd, &paint);
         }
-        let ms = started.elapsed().as_secs_f32() * 1000.0;
-        if ms > overlay.paint_max_ms {
-            overlay.paint_max_ms = ms;
+        let perf = &mut overlay.perf;
+        perf.paint_ms.push(ms_since(started));
+        if overlay.mode == Mode::Selecting {
+            let now = std::time::Instant::now();
+            if let Some(last) = perf.last_drag_paint {
+                perf.drag_gap_ms.push((now - last).as_secs_f32() * 1000.0);
+                perf.drag_px += drawn;
+            }
+            perf.last_drag_paint = Some(now);
+        } else {
+            perf.last_drag_paint = None;
+        }
+        if perf.shown_ms.is_none() {
+            let shown = ms_since(perf.started);
+            perf.shown_ms = Some(shown);
+            log::info(&format!(
+                "оверлей показан за {shown:.1} мс (снимок {:.1} мс)",
+                perf.grab_ms
+            ));
         }
     }
 
@@ -1121,224 +1250,4 @@ fn create_overlay_window(x: i32, y: i32, w: i32, h: i32) -> Result<HWND, String>
         )
         .map_err(|e| format!("CreateWindowExW: {e}"))
     }
-}
-
-/// Ready-made beam image: pixels are already dimmed and lit, and are copied into the buffer.
-pub struct BeamImage {
-    pub x: i32,
-    pub y: i32,
-    pub w: i32,
-    pub h: i32,
-    pub bgra: Vec<u8>,
-}
-
-/// A narrow beam from the nearest top corner of the screen: enters the frame, travels to the
-/// selection, partly lifts the dimming and fades out just past the middle of the selection.
-pub fn build_beam(
-    base: &[u8],
-    width: i32,
-    height: i32,
-    sel: Rect,
-    m: Metrics,
-) -> Option<BeamImage> {
-    if sel.w < 4 || sel.h < 4 || width <= 0 || height <= 0 {
-        return None;
-    }
-    if base.len() < (width as usize) * (height as usize) * 4 {
-        return None;
-    }
-
-    let cx = sel.x as f32 + sel.w as f32 / 2.0;
-    let cy = sel.y as f32 + sel.h as f32 / 2.0;
-
-    // the source is the far top corner: the beam crosses the whole frame to the selection
-    let from_left = cx >= width as f32 / 2.0;
-    let ox = if from_left {
-        -m.f(110.0)
-    } else {
-        width as f32 + m.f(110.0)
-    };
-    let oy = -m.f(90.0);
-
-    let dx = cx - ox;
-    let dy = cy - oy;
-    let len = (dx * dx + dy * dy).sqrt();
-    if len < 1.0 {
-        return None;
-    }
-    let (ux, uy) = (dx / len, dy / len);
-
-    let w0 = m.f(26.0);
-    let w1 = m.f(64.0);
-    let spill = 1.045f32;
-
-    // extents: the source and the beam cross-section at t = spill
-    let (mut minx, mut maxx) = (ox, ox);
-    let (mut miny, mut maxy) = (oy, oy);
-    for t in [0.0f32, 0.25, 0.5, 0.75, 1.0, spill] {
-        let half = w0 + (w1 - w0) * t.min(1.2);
-        let px = ox + ux * len * t;
-        let py = oy + uy * len * t;
-        let (nx, ny) = (-uy, ux);
-        for s in [-1.0f32, 1.0] {
-            minx = minx.min(px + nx * half * s);
-            maxx = maxx.max(px + nx * half * s);
-            miny = miny.min(py + ny * half * s);
-            maxy = maxy.max(py + ny * half * s);
-        }
-    }
-
-    let x0 = (minx.floor() as i32).max(0);
-    let y0 = (miny.floor() as i32).max(0);
-    let x1 = (maxx.ceil() as i32).min(width);
-    let y1 = (maxy.ceil() as i32).min(height);
-    let (bw, bh) = (x1 - x0, y1 - y0);
-    if bw <= 0 || bh <= 0 {
-        return None;
-    }
-
-    let mut bgra = vec![0u8; (bw * bh * 4) as usize];
-    let tint = [14.0f32, 8.0, 6.0]; // dimming BGRA
-    let dim_alpha = 0.62f32;
-
-    for row in 0..bh {
-        let py = (y0 + row) as f32 + 0.5;
-        let dy_row = py - oy;
-        for col in 0..bw {
-            let px = (x0 + col) as f32 + 0.5;
-            let dx_col = px - ox;
-
-            let t = (dx_col * ux + dy_row * uy) / len;
-            let lat = (-dx_col * uy + dy_row * ux).abs();
-            let tc = t.min(1.2);
-            let half = w0 + (w1 - w0) * tc;
-            let q = (lat / half).clamp(0.0, 1.0);
-
-            let body = 1.0 - smoothstep(1.0 - BEAM_SOFT, 1.0, q);
-            let fade = if t < 0.0 || t > spill {
-                0.0
-            } else {
-                smoothstep(0.0, 0.12, t) * (1.0 - smoothstep(1.0, spill, t))
-            };
-            let a = (body * fade * (0.45 + 0.55 * tc)).clamp(0.0, 1.0);
-
-            let si = (((y0 + row) * width + (x0 + col)) * 4) as usize;
-            let di = ((row * bw + col) * 4) as usize;
-            if a <= 0.002 {
-                // without the beam, the pixel equals plain dimming
-                let a0 = dim_alpha;
-                for ch in 0..3 {
-                    bgra[di + ch] =
-                        (base[si + ch] as f32 * (1.0 - a0) + tint[ch] * a0).min(255.0) as u8;
-                }
-                bgra[di + 3] = 255;
-                continue;
-            }
-
-            let a_eff = (dim_alpha * (1.0 - a * BEAM_REVEAL)).clamp(0.0, 1.0);
-            for ch in 0..3 {
-                let c = base[si + ch] as f32 * (1.0 - a_eff)
-                    + tint[ch] * a_eff
-                    + a * BEAM_STRENGTH * BEAM_WARM[ch];
-                bgra[di + ch] = c.min(255.0) as u8;
-            }
-            bgra[di + 3] = 255;
-        }
-    }
-
-    Some(BeamImage {
-        x: x0,
-        y: y0,
-        w: bw,
-        h: bh,
-        bgra,
-    })
-}
-
-/// Offline beam check: takes a PNG screen snapshot and draws the overlay to a file.
-pub fn preview_beam(src: &std::path::Path, dst: &std::path::Path) -> bool {
-    let Ok(img) = image::open(src) else {
-        return false;
-    };
-    let rgba = img.to_rgba8();
-    let (w, h) = (rgba.width() as i32, rgba.height() as i32);
-    let mut bgra = vec![0u8; (w * h * 4) as usize];
-    for (i, px) in rgba.pixels().enumerate() {
-        bgra[i * 4] = px[2];
-        bgra[i * 4 + 1] = px[1];
-        bgra[i * 4 + 2] = px[0];
-        bgra[i * 4 + 3] = 255;
-    }
-
-    let sel = Rect {
-        x: (w as f32 * 0.12) as i32,
-        y: (h as f32 * 0.38) as i32,
-        w: (w as f32 * 0.46) as i32,
-        h: (h as f32 * 0.30) as i32,
-    };
-    let m = Metrics::new(144);
-    let Some(beam) = build_beam(&bgra, w, h, sel, m) else {
-        return false;
-    };
-
-    // dim the whole screen
-    let mut out = bgra.clone();
-    for px in out.chunks_mut(4) {
-        let b = px[0] as f32 * 0.38 + 14.0 * 0.62;
-        let g = px[1] as f32 * 0.38 + 8.0 * 0.62;
-        let r = px[2] as f32 * 0.38 + 6.0 * 0.62;
-        px[0] = b.min(255.0) as u8;
-        px[1] = g.min(255.0) as u8;
-        px[2] = r.min(255.0) as u8;
-    }
-
-    // beam
-    for row in 0..beam.h {
-        let di = (((beam.y + row) * w + beam.x) * 4) as usize;
-        let si = ((row * beam.w) * 4) as usize;
-        let n = (beam.w * 4) as usize;
-        out[di..di + n].copy_from_slice(&beam.bgra[si..si + n]);
-    }
-
-    // bright selection and border
-    for row in 0..sel.h {
-        let di = (((sel.y + row) * w + sel.x) * 4) as usize;
-        let si = (((sel.y + row) * w + sel.x) * 4) as usize;
-        out[di..di + (sel.w * 4) as usize].copy_from_slice(&bgra[si..si + (sel.w * 4) as usize]);
-    }
-    let border = [255u8, 255, 255];
-    for t in 0..2 {
-        let (y_top, y_bot) = (sel.y + t, sel.y + sel.h - 1 - t);
-        for col in 0..sel.w {
-            let x = sel.x + col;
-            let di = ((y_top * w + x) * 4) as usize;
-            out[di..di + 3].copy_from_slice(&border);
-            let di = ((y_bot * w + x) * 4) as usize;
-            out[di..di + 3].copy_from_slice(&border);
-        }
-        let (x_left, x_right) = (sel.x + t, sel.x + sel.w - 1 - t);
-        for row in 0..sel.h {
-            let y = sel.y + row;
-            let di = ((y * w + x_left) * 4) as usize;
-            out[di..di + 3].copy_from_slice(&border);
-            let di = ((y * w + x_right) * 4) as usize;
-            out[di..di + 3].copy_from_slice(&border);
-        }
-    }
-
-    let mut rgba_out = vec![0u8; out.len()];
-    for (i, px) in out.chunks(4).enumerate() {
-        rgba_out[i * 4] = px[2];
-        rgba_out[i * 4 + 1] = px[1];
-        rgba_out[i * 4 + 2] = px[0];
-        rgba_out[i * 4 + 3] = 255;
-    }
-    image::save_buffer(
-        dst,
-        &rgba_out,
-        w as u32,
-        h as u32,
-        image::ExtendedColorType::Rgba8,
-    )
-    .is_ok()
 }

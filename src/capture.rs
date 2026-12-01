@@ -5,7 +5,7 @@ use crate::winutil::{Dib, screen_bounds};
 /// Minimum selection size; anything smaller counts as a cancel.
 pub const MIN_SELECTION: i32 = 4;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,
@@ -37,7 +37,7 @@ impl Rect {
 }
 
 /// Virtual screen snapshot: BGRA, rows from top to bottom.
-pub fn grab() -> Result<(Vec<u8>, i32, i32), String> {
+pub fn grab() -> Result<Dib, String> {
     let (vx, vy, w, h) = screen_bounds();
     let dib = Dib::new(w, h).ok_or_else(|| "не удалось создать DIB под снимок".to_string())?;
     unsafe {
@@ -46,7 +46,7 @@ pub fn grab() -> Result<(Vec<u8>, i32, i32), String> {
         ReleaseDC(None, screen);
         res.map_err(|e| format!("BitBlt: {e}"))?;
     }
-    Ok((dib.as_slice().to_vec(), w, h))
+    Ok(dib)
 }
 
 /// Reference to the frame pixels (no copy).
