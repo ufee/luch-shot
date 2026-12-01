@@ -4,7 +4,7 @@ use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::CF_DIB;
 
 use crate::capture::{Frame, Rect};
@@ -53,7 +53,6 @@ unsafe fn set_bytes(format: u32, data: &[u8]) -> Result<(), String> {
     }
     std::ptr::copy_nonoverlapping(data.as_ptr(), ptr as *mut u8, data.len());
     let _ = GlobalUnlock(hmem);
-    SetClipboardData(format, Some(HANDLE(hmem.0)))
-        .map_err(|e| format!("SetClipboardData: {e}"))?;
+    SetClipboardData(format, Some(HANDLE(hmem.0))).map_err(|e| format!("SetClipboardData: {e}"))?;
     Ok(())
 }

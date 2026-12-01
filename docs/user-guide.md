@@ -1,0 +1,48 @@
+# User guide
+
+**English** · [Русский](user-guide.ru.md)
+
+Luch lives in the tray. It has no window of its own: everything happens in the overlay that opens on **PrtScn**.
+
+## Capture
+
+1. Press **PrtScn** or click the tray icon. The screen dims and the cursor turns into a crosshair. The overlay covers all monitors.
+2. Drag to select an area. Its size in pixels shows above the top-left corner. Dragging past the edge of the screen stops at the edge.
+3. Release the button. The beam lights the selection and the panel appears under its bottom-right corner (above it, if there is no room below).
+4. **Enter** or **Copy** puts the area on the clipboard. **Ctrl S** or **Save** writes a PNG to Downloads and shows its name in a tray notification. The overlay closes either way.
+
+**Esc**, a right click or **Close** cancels; the clipboard does not change. A selection smaller than 4 × 4 pixels counts as a cancel. A click outside the panel starts a new selection.
+
+The clipboard gets the image twice: as a bitmap for older apps and as PNG for those that understand it.
+
+## Panel
+
+From left to right: arrow, pen, rectangle, text, color, undo, save, copy, close. The four drawing tools and undo are not active yet; they come in a later release.
+
+## Palette
+
+Click the color square in the panel to open ten colors: white, red (the default), orange, yellow, green, blue, purple, brown, gray, black. Keys **1**–**9** and **0** pick them in that order, also with the palette closed. The choice is remembered for the next captures.
+
+The palette closes after a choice, on a second click on the color square, on a click elsewhere and on **Esc** (only the palette closes, the selection stays).
+
+## Tray
+
+A left click on the icon starts a capture. The right-click menu:
+
+- **Capture area**
+- **Save folder**: opens the folder where PNG files go
+- **Start with Windows**: on by default after the first run
+- **Exit**
+
+If Explorer restarts, the icon comes back by itself.
+
+## When PrtScn is taken
+
+Only one program can hold **PrtScn**. If another one has it (Flameshot, Lightshot, Snipping Tool with the **Use the Print screen key** option), Luch shows a notification, writes it to the log and tries again every minute. Close the other program or turn its key off, and **PrtScn** works without restarting Luch. The tray icon works all the time.
+
+## Limits
+
+- Running `luch.exe` a second time does not start a second copy: it says that Luch is already running and exits.
+- On the secure desktop (a UAC prompt, the lock screen) **PrtScn** does nothing: Windows does not let apps there.
+- Some windows that keep themselves on top of everything (graphics driver overlays, remote access panels) stay above the overlay.
+- Notifications are in Russian for now.

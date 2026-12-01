@@ -4,13 +4,14 @@
 """
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "assets"
-TMP = ROOT / "design" / "brand"
+TMP = Path(tempfile.mkdtemp(prefix="luch-icons-"))
 CELL = 64
 ICONS = [
     ("arrow", '<path d="M5 19L19 5"/><path d="M11 5h8v8"/>'),
@@ -37,7 +38,6 @@ html = f"""<!doctype html><meta charset="utf-8">
 </style>
 {cells}
 """
-TMP.mkdir(parents=True, exist_ok=True)
 html_path = TMP / "icons.html"
 html_path.write_text(html, encoding="utf-8")
 

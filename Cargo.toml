@@ -1,7 +1,11 @@
 [package]
 name = "luch"
-version = "0.1.0"
+version = "26.12.0"
 edition = "2024"
+description = "Tiny Windows screenshot tool: light-beam selection highlight, copy to clipboard or save PNG"
+license = "MIT"
+repository = "https://github.com/ufee/luch-shot"
+publish = false
 
 [dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png"] }

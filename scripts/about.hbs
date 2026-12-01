@@ -1,0 +1,10 @@
+Luch includes the following third-party software. Each license below is followed by the crates it covers.
+{{#each licenses}}
+
+================================================================================
+{{name}}
+Used by: {{#each used_by}}{{crate.name}} {{crate.version}}{{#unless @last}}, {{/unless}}{{/each}}
+================================================================================
+
+{{{text}}}
+{{/each}}

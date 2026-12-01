@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 pub const COLORS: [&str; 10] = [
-    "#FFFFFF", "#E11D1D", "#FF8A00", "#FFE000", "#22C55E",
-    "#2F86FF", "#9B5CFF", "#7A4E24", "#9CA3AF", "#141821",
+    "#FFFFFF", "#E11D1D", "#FF8A00", "#FFE000", "#22C55E", "#2F86FF", "#9B5CFF", "#7A4E24",
+    "#9CA3AF", "#141821",
 ];
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -72,7 +72,9 @@ impl Config {
             Ok(text) => match serde_json::from_str::<Config>(&text) {
                 Ok(cfg) => (cfg, true),
                 Err(e) => {
-                    crate::log::warn(&format!("config.json повреждён ({e}), беру значения по умолчанию"));
+                    crate::log::warn(&format!(
+                        "config.json повреждён ({e}), беру значения по умолчанию"
+                    ));
                     (Config::default(), true)
                 }
             },
