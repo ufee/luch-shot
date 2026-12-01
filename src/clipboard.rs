@@ -10,7 +10,7 @@ use windows::Win32::System::Ole::CF_DIB;
 use crate::capture::{Frame, Rect};
 use crate::winutil::{pcw, wide};
 
-/// Кладёт область в буфер как CF_DIB и PNG. Повторяет попытки, если буфер занят.
+/// Puts the region on the clipboard as CF_DIB and PNG. Retries if the clipboard is busy.
 pub fn copy(frame: &Frame, area: Rect) -> Result<(), String> {
     let dib = frame.dib(area);
     let png = frame.png(area)?;

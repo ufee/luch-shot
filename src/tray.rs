@@ -16,7 +16,7 @@ use crate::winutil::wide;
 
 pub const TRAY_ID: u32 = 1;
 
-/// Иконка приложения из PNG (32 бита, alpha).
+/// Application icon from PNG (32-bit, alpha).
 pub fn icon_from_png(bytes: &[u8]) -> Option<HICON> {
     let img = image::load_from_memory(bytes).ok()?.to_rgba8();
     let (w, h) = (img.width() as i32, img.height() as i32);
@@ -84,7 +84,7 @@ impl Tray {
     }
 }
 
-/// Всплывающее уведомление из значка в трее.
+/// Balloon notification from the tray icon.
 pub fn balloon(hwnd: HWND, title: &str, text: &str, warning: bool) {
     if text.trim().is_empty() {
         return;

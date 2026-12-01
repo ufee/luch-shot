@@ -24,7 +24,7 @@ use crate::winutil::{pcw, wide};
 /// PixelFormat32bppARGB
 const FMT_ARGB: i32 = 0x0026_200A;
 
-/// Геометрия макета задана в логических пикселях (96 DPI) и умножается на масштаб экрана.
+/// Layout geometry is defined in logical pixels (96 DPI) and multiplied by the screen scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
     pub scale: f32,
@@ -44,7 +44,7 @@ impl Metrics {
         logical * self.scale
     }
 
-    // панель
+    // panel
     pub fn panel_h(&self) -> i32 {
         self.px(34.0)
     }
@@ -79,7 +79,7 @@ impl Metrics {
         self.pad() * 2 + self.btn() * 8 + self.swatch() + self.gap() * 8
     }
 
-    // палитра
+    // palette
     pub fn pal_cell(&self) -> i32 {
         self.px(24.0)
     }
@@ -102,7 +102,7 @@ impl Metrics {
         self.pal_pad() * 2 + self.pal_cell() * 2 + self.pal_gap()
     }
 
-    // прочее
+    // other
     pub fn stroke(&self) -> f32 {
         self.f(1.0).max(1.0)
     }
@@ -124,7 +124,7 @@ pub const BG: u32 = 0xFF15_161E;
 pub const HOVER: u32 = 0x1AFF_FFFF;
 pub const BORDER: u32 = 0x99FF_FFFF;
 
-/// Прямоугольник кнопки панели внутри панели (x, y, w, h).
+/// Rectangle of a panel button within the panel (x, y, w, h).
 pub fn panel_button_rect(m: Metrics, i: usize) -> (i32, i32, i32, i32) {
     let mut x = m.pad();
     for k in 0..=i {
@@ -183,7 +183,7 @@ impl Drop for GdiPlus {
     }
 }
 
-/// Растровая поверхность ARGB (straight alpha), на которой рисует GDI+.
+/// ARGB raster surface (straight alpha) that GDI+ draws on.
 pub struct Art {
     pub bmp: *mut GpBitmap,
     pub buf: Vec<u8>,
@@ -426,7 +426,7 @@ unsafe fn add_rect(path: *mut GpPath, x: f32, y: f32, w: f32, h: f32) {
     let _ = windows::Win32::Graphics::GdiPlus::GdipAddPathRectangle(path, x, y, w, h);
 }
 
-// --- атлас иконок ---
+// --- icon atlas ---
 
 pub const ICON_COUNT: usize = 8;
 const ICON_SRC: i32 = 64;
@@ -462,7 +462,7 @@ impl Icons {
         self.cells.get(index).map(|a| a.bmp).unwrap_or(null_mut())
     }
 
-    /// Освобождает GDI+-ресурсы до остановки GDI+.
+    /// Releases GDI+ resources before GDI+ is shut down.
     pub fn clear(&mut self) {
         self.cells.clear();
     }
@@ -588,7 +588,7 @@ pub fn render_palette(selected: usize, hover: Option<usize>, m: Metrics) -> Art 
     art
 }
 
-/// Плашка с размером выделения: `Ш × В`.
+/// Selection size badge: `W × H`.
 pub fn render_label(text: &str, m: Metrics) -> Art {
     let font = m.label_font();
     let probe = Art::new(m.px(360.0), m.px(60.0));
@@ -614,7 +614,7 @@ pub fn render_label(text: &str, m: Metrics) -> Art {
     art
 }
 
-/// Отладочная отрисовка панели и палитры в PNG (режим `--preview`).
+/// Debug rendering of the panel and palette to PNG (`--preview` mode).
 pub fn preview(path: &std::path::Path) -> bool {
     let _gp = match GdiPlus::init() {
         Some(g) => g,
@@ -655,7 +655,7 @@ pub fn preview(path: &std::path::Path) -> bool {
                     continue;
                 }
                 let di = ((ty * w + tx) * 4) as usize;
-                // GDI+ пишет ARGB, в памяти это BGRA
+                // GDI+ writes ARGB, which is BGRA in memory
                 for c in 0..3 {
                     out[di + c] = ((art.buf[si + (2 - c)] as u32 * a
                         + out[di + c] as u32 * (255 - a))
@@ -680,7 +680,7 @@ pub fn preview(path: &std::path::Path) -> bool {
     .is_ok()
 }
 
-/// Держит GDI+ живым на время работы программы.
+/// Keeps GDI+ alive for the lifetime of the program.
 pub fn keep_gdiplus_alive() -> Option<GdiPlus> {
     GdiPlus::init()
 }

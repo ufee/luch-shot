@@ -1,5 +1,5 @@
-# Сквозная проверка Luch: эмуляция мыши/клавиатуры + снимки экрана.
-# Запуск: pwsh -File scripts\e2e.ps1
+# Luch end-to-end check: mouse/keyboard emulation + screenshots.
+# Run: pwsh -File scripts\e2e.ps1
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -23,7 +23,7 @@ public class LuchInput {
 }
 "@
 
-# геометрия интерфейса: логические пиксели макета * масштаб экрана
+# UI geometry: the layout's logical pixels * screen scale
 $scale = [LuchInput]::GetDpiForSystem() / 96.0
 function Px([double]$v) { [int][math]::Round($v * $scale) }
 $uiPad = Px 6
@@ -118,7 +118,7 @@ function Clipboard-ImageSize {
 $sx1 = 420; $sy1 = 320; $sx2 = 960; $sy2 = 680
 $results = @()
 
-# --- T2: Enter -> буфер -------------------------------------------------------
+# --- T2: Enter -> clipboard -------------------------------------------------------
 try {
     Start-Luch
     Drag $sx1 $sy1 $sx2 $sy2
@@ -135,7 +135,7 @@ try {
 }
 Stop-Luch
 
-# --- T3: Ctrl+S -> файл -------------------------------------------------------
+# --- T3: Ctrl+S -> file -------------------------------------------------------
 try {
     $before = @(Get-ChildItem $downloads -Filter "luch_*.png" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
     Start-Luch
@@ -159,7 +159,7 @@ try {
 }
 Stop-Luch
 
-# --- T4: Esc -> отмена --------------------------------------------------------
+# --- T4: Esc -> cancel --------------------------------------------------------
 try {
     Start-Luch
     Drag $sx1 $sy1 $sx2 $sy2
@@ -174,7 +174,7 @@ try {
 }
 Stop-Luch
 
-# --- T9/T10: палитра и выбор цвета -------------------------------------------
+# --- T9/T10: palette and color selection -------------------------------------------
 try {
     Start-Luch
     Drag $sx1 $sy1 $sx2 $sy2

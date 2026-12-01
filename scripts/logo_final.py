@@ -1,4 +1,4 @@
-"""Финальный знак Luch (A: кадр + луч) -> SVG-источник, PNG/ICO для exe и трея."""
+"""Final Luch mark (A: frame + beam) -> SVG source, PNG/ICO for the exe and tray."""
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
@@ -12,13 +12,13 @@ BG = "#15161E"
 INK = "#F0F3F8"
 RED = "#E11D1D"
 
-# Геометрия в единицах viewBox 256 (совпадает с SVG ниже)
+# Geometry in viewBox 256 units (matches the SVG below)
 V = 256
 TILE_INSET, TILE_RADIUS = 20, 56
 BRACKET_INSET, BRACKET_LEN, BRACKET_W = 69, 38, 13
-BEAM = ((95, 161), (161, 95))  # линия луча, толщина 20
+BEAM = ((95, 161), (161, 95))  # beam line, thickness 20
 
-S = 1024  # рендер, потом уменьшаем
+S = 1024  # render size, downscaled afterwards
 
 
 def render():
@@ -54,7 +54,7 @@ ico = [img.resize((s, s), Image.LANCZOS) for s in sizes]
 ico[0].save(BRAND / "luch.ico", format="ICO", sizes=[(s, s) for s in sizes],
             append_images=ico[1:])
 
-# SVG-источник знака
+# SVG source of the mark
 svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
   <rect x="{TILE_INSET}" y="{TILE_INSET}" width="{V - 2 * TILE_INSET}" height="{V - 2 * TILE_INSET}"
         rx="{TILE_RADIUS}" fill="{BG}"/>
@@ -70,7 +70,7 @@ svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="2
 '''
 (BRAND / "luch.svg").write_text(svg, encoding="utf-8")
 
-# Промо-картинка логотипа: знак + wordmark на тёмном фоне
+# Logo promo image: mark + wordmark on a dark background
 W, H = 1600, 600
 promo = Image.new("RGB", (W, H), "#0B0D12")
 p = ImageDraw.Draw(promo)

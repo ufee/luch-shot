@@ -40,8 +40,8 @@ pub fn set_app(app: App) {
     APP.with(|slot| *slot.borrow_mut() = Some(app));
 }
 
-/// Доступ к состоянию приложения из оконных процедур.
-/// Повторный вход (окно шлёт сообщение во время нашего же Win32-вызова) отбрасывается.
+/// Access to the application state from window procedures.
+/// Re-entry (the window sends a message during our own Win32 call) is dropped.
 pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     if BUSY.with(|b| b.get()) {
         return None;
@@ -64,7 +64,7 @@ pub enum Mode {
     Palette,
 }
 
-/// Световой луч: готовая полупрозрачная картинка (premultiplied ARGB) и её место на экране.
+/// Light beam: a ready-made translucent image (premultiplied ARGB) and its place on the screen.
 pub struct BeamLayer {
     pub x: i32,
     pub y: i32,
@@ -73,7 +73,7 @@ pub struct BeamLayer {
     pub dib: Dib,
 }
 
-// BGRA: тёплый свет RGB(255, 250, 240)
+// BGRA: warm light RGB(255, 250, 240)
 const BEAM_WARM: [f32; 3] = [240.0, 250.0, 255.0];
 const BEAM_STRENGTH: f32 = 0.24;
 const BEAM_REVEAL: f32 = 0.50;
@@ -170,10 +170,10 @@ impl Overlay {
 
         let back = Dib::new(width, height).ok_or("не удалось создать буфер отрисовки")?;
         let mut dim = Dib::new(1, 1).ok_or("не удалось создать затемнение")?;
-        // rgba(6, 8, 14) в BGRA
+        // rgba(6, 8, 14) as BGRA
         dim.set_pixels(&[14, 8, 6, 255]);
 
-        // готовый затемнённый фон: перерисовываем только изменившиеся области
+        // ready-made dimmed background: only the changed regions are redrawn
         let dim_bg = Dib::new(width, height).ok_or("не удалось создать фон затемнения")?;
         unsafe {
             let _ = BitBlt(
@@ -254,8 +254,8 @@ impl Overlay {
         self.invalidate();
     }
 
-    /// Пересчёт луча ограничен по частоте: при быстрой протяжке он обновляется не чаще
-    /// ~20 раз в секунду, на отпускании кнопки — всегда точно.
+    /// Beam recalculation is rate-limited: during a fast drag it updates at most
+    /// ~20 times per second, and always exactly on button release.
     fn maybe_rebuild_beam(&mut self, force: bool) {
         let sel = match self.sel {
             Some(sel) if sel.w >= 4 && sel.h >= 4 => sel,
@@ -376,7 +376,7 @@ impl Overlay {
         }
     }
 
-    /// Рисует кадр и возвращает область, которую нужно перенести на экран.
+    /// Draws the frame and returns the region that must be copied to the screen.
     fn compose(&mut self, icons: &Icons, color: u32, selected: usize) -> Rect {
         let full = Rect {
             x: 0,
@@ -385,7 +385,7 @@ impl Overlay {
             h: self.height,
         };
 
-        // метка размера
+        // size label
         let mut label_rect: Option<Rect> = None;
         if let Some(r) = self.sel
             && r.w > 0
@@ -412,7 +412,7 @@ impl Overlay {
             h: b.h,
         });
 
-        // при протяжке перерисовываем только изменившиеся куски
+        // while dragging, redraw only the changed pieces
         let region = if self.mode == Mode::Selecting && self.prev_mode == Mode::Selecting {
             let mut acc = union_rect(expand_rect(self.sel), expand_rect(label_rect));
             acc = union_rect(acc, expand_rect(self.prev_sel));
@@ -563,12 +563,12 @@ fn palette_position(
 ) -> (i32, i32) {
     let (w, h) = (m.pal_w(), m.pal_h());
 
-    // по центру над кнопкой выбора цвета
+    // centered above the color picker button
     let (bx, _, bw, _) = ui::panel_button_rect(m, 4);
     let center = panel.0 + bx + bw / 2;
     let x = (center - w / 2).clamp(0, (screen_w - w).max(0));
 
-    // нижний край палитры — ровно по нижней границе выделения
+    // the palette's bottom edge sits exactly on the selection's bottom edge
     let y = (sel.y + sel.h - h).clamp(0, (screen_h - h).max(0));
     (x, y)
 }
@@ -823,7 +823,7 @@ impl App {
         match overlay.mode {
             Mode::Selected | Mode::Palette => {
                 if let Some(index) = overlay.hit_panel(x, y) {
-                    // инструменты этапа 2 и «отменить» пока неактивны
+                    // stage 2 tools and "undo" are not active yet
                     return matches!(index, 4 | 6 | 7 | 8);
                 }
                 overlay.mode == Mode::Palette && overlay.hit_palette(x, y).is_some()
@@ -866,8 +866,8 @@ impl App {
                 if let Some(index) = overlay.hit_palette(x, y) {
                     Some(Action::Pick(index))
                 } else if let Some(index) = overlay.hit_panel(x, y) {
-                    // клик по панели: палитра закрывается, кнопка срабатывает.
-                    // повторный клик по свотчу — только закрытие.
+                    // click on the panel: the palette closes, the button fires.
+                    // a repeated click on the swatch only closes it.
                     overlay.mode = Mode::Selected;
                     overlay.swatch_hover = None;
                     overlay.invalidate();
@@ -877,7 +877,7 @@ impl App {
                         panel_action(index)
                     }
                 } else {
-                    // клик мимо палитры закрывает её, выделение не начинается
+                    // a click outside the palette closes it; no selection starts
                     overlay.mode = Mode::Selected;
                     overlay.swatch_hover = None;
                     overlay.invalidate();
@@ -1059,15 +1059,15 @@ impl App {
 
 impl Drop for App {
     fn drop(&mut self) {
-        // Буферы и GDI+-объекты должны умереть до остановки GDI+.
+        // Buffers and GDI+ objects must be dropped before GDI+ is shut down.
         self.overlay = None;
         self.icons.clear();
     }
 }
 
-/// Забирает фокус у текущего окна: без этого клавиши уходят в прежнее приложение,
-/// а панель задач остаётся поверх оверлея. Смена фокуса без свежего ввода пользователя
-/// блокируется системой, поэтому на миг «нажимаем» Alt — это разрешённый способ.
+/// Takes focus from the current window: without it, keys go to the previous app
+/// and the taskbar stays on top of the overlay. The system blocks focus changes without
+/// fresh user input, so we briefly "press" Alt — that is an allowed workaround.
 unsafe fn force_foreground(hwnd: HWND) {
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -1123,7 +1123,7 @@ fn create_overlay_window(x: i32, y: i32, w: i32, h: i32) -> Result<HWND, String>
     }
 }
 
-/// Готовая картинка луча: пиксели уже затемнены и подсвечены, копируются в буфер.
+/// Ready-made beam image: pixels are already dimmed and lit, and are copied into the buffer.
 pub struct BeamImage {
     pub x: i32,
     pub y: i32,
@@ -1132,8 +1132,8 @@ pub struct BeamImage {
     pub bgra: Vec<u8>,
 }
 
-/// Узкий луч из ближайшего верхнего угла экрана: входит в кадр, идёт к выделению,
-/// частично раскрывает затемнение и гаснет сразу за серединой выделения.
+/// A narrow beam from the nearest top corner of the screen: enters the frame, travels to the
+/// selection, partly lifts the dimming and fades out just past the middle of the selection.
 pub fn build_beam(
     base: &[u8],
     width: i32,
@@ -1151,7 +1151,7 @@ pub fn build_beam(
     let cx = sel.x as f32 + sel.w as f32 / 2.0;
     let cy = sel.y as f32 + sel.h as f32 / 2.0;
 
-    // источник — дальний верхний угол: луч идёт через весь кадр к выделению
+    // the source is the far top corner: the beam crosses the whole frame to the selection
     let from_left = cx >= width as f32 / 2.0;
     let ox = if from_left {
         -m.f(110.0)
@@ -1172,7 +1172,7 @@ pub fn build_beam(
     let w1 = m.f(64.0);
     let spill = 1.045f32;
 
-    // габариты: источник и сечение луча при t = spill
+    // extents: the source and the beam cross-section at t = spill
     let (mut minx, mut maxx) = (ox, ox);
     let (mut miny, mut maxy) = (oy, oy);
     for t in [0.0f32, 0.25, 0.5, 0.75, 1.0, spill] {
@@ -1198,7 +1198,7 @@ pub fn build_beam(
     }
 
     let mut bgra = vec![0u8; (bw * bh * 4) as usize];
-    let tint = [14.0f32, 8.0, 6.0]; // BGRA затемнения
+    let tint = [14.0f32, 8.0, 6.0]; // dimming BGRA
     let dim_alpha = 0.62f32;
 
     for row in 0..bh {
@@ -1225,7 +1225,7 @@ pub fn build_beam(
             let si = (((y0 + row) * width + (x0 + col)) * 4) as usize;
             let di = ((row * bw + col) * 4) as usize;
             if a <= 0.002 {
-                // без луча пиксель равен обычному затемнению
+                // without the beam, the pixel equals plain dimming
                 let a0 = dim_alpha;
                 for ch in 0..3 {
                     bgra[di + ch] =
@@ -1255,7 +1255,7 @@ pub fn build_beam(
     })
 }
 
-/// Офлайн-проверка луча: берём PNG-снимок экрана и рисуем оверлей в файл.
+/// Offline beam check: takes a PNG screen snapshot and draws the overlay to a file.
 pub fn preview_beam(src: &std::path::Path, dst: &std::path::Path) -> bool {
     let Ok(img) = image::open(src) else {
         return false;
@@ -1281,7 +1281,7 @@ pub fn preview_beam(src: &std::path::Path, dst: &std::path::Path) -> bool {
         return false;
     };
 
-    // затемнение всего экрана
+    // dim the whole screen
     let mut out = bgra.clone();
     for px in out.chunks_mut(4) {
         let b = px[0] as f32 * 0.38 + 14.0 * 0.62;
@@ -1292,7 +1292,7 @@ pub fn preview_beam(src: &std::path::Path, dst: &std::path::Path) -> bool {
         px[2] = r.min(255.0) as u8;
     }
 
-    // луч
+    // beam
     for row in 0..beam.h {
         let di = (((beam.y + row) * w + beam.x) * 4) as usize;
         let si = ((row * beam.w) * 4) as usize;
@@ -1300,7 +1300,7 @@ pub fn preview_beam(src: &std::path::Path, dst: &std::path::Path) -> bool {
         out[di..di + n].copy_from_slice(&beam.bgra[si..si + n]);
     }
 
-    // яркое выделение и рамка
+    // bright selection and border
     for row in 0..sel.h {
         let di = (((sel.y + row) * w + sel.x) * 4) as usize;
         let si = (((sel.y + row) * w + sel.x) * 4) as usize;

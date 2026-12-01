@@ -2,7 +2,7 @@ use windows::Win32::Graphics::Gdi::{BitBlt, GetDC, ReleaseDC, SRCCOPY};
 
 use crate::winutil::{Dib, screen_bounds};
 
-/// Минимальный размер выделения; меньше — считается отменой.
+/// Minimum selection size; anything smaller counts as a cancel.
 pub const MIN_SELECTION: i32 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +36,7 @@ impl Rect {
     }
 }
 
-/// Снимок виртуального экрана: BGRA, строки сверху вниз.
+/// Virtual screen snapshot: BGRA, rows from top to bottom.
 pub fn grab() -> Result<(Vec<u8>, i32, i32), String> {
     let (vx, vy, w, h) = screen_bounds();
     let dib = Dib::new(w, h).ok_or_else(|| "не удалось создать DIB под снимок".to_string())?;
@@ -49,7 +49,7 @@ pub fn grab() -> Result<(Vec<u8>, i32, i32), String> {
     Ok((dib.as_slice().to_vec(), w, h))
 }
 
-/// Ссылка на пиксели кадра (без копирования).
+/// Reference to the frame pixels (no copy).
 #[derive(Clone, Copy)]
 pub struct Frame<'a> {
     pub width: i32,
@@ -58,7 +58,7 @@ pub struct Frame<'a> {
 }
 
 impl Frame<'_> {
-    /// RGBA-буфер области для PNG.
+    /// RGBA buffer of the region for PNG.
     pub fn crop_rgba(&self, area: Rect) -> (Vec<u8>, i32, i32) {
         let r = area.clamp(self.width, self.height);
         let (w, h) = (r.w.max(1), r.h.max(1));
@@ -90,7 +90,7 @@ impl Frame<'_> {
         Ok(buf)
     }
 
-    /// DIB без заголовка файла (CF_DIB): 32 бита, снизу вверх.
+    /// DIB without a file header (CF_DIB): 32-bit, bottom-up.
     pub fn dib(&self, area: Rect) -> Vec<u8> {
         let r = area.clamp(self.width, self.height);
         let (w, h) = (r.w.max(1), r.h.max(1));

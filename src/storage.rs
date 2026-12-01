@@ -6,7 +6,7 @@ use windows::core::PWSTR;
 
 use crate::capture::{Frame, Rect};
 
-/// Папка «Загрузки» из системы; при ошибке — %USERPROFILE%\Downloads.
+/// The system "Downloads" folder; on error, %USERPROFILE%\Downloads.
 pub fn downloads_dir() -> PathBuf {
     unsafe {
         if let Ok(pw) = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None) {
@@ -40,7 +40,7 @@ fn pwstr_to_string(pw: PWSTR) -> Option<String> {
     }
 }
 
-/// Сохраняет PNG: `<prefix>_ГГГГ-ММ-ДД_ЧЧ-ММ-СС.png`, при совпадении — `-1`, `-2`, ...
+/// Saves a PNG: `<prefix>_YYYY-MM-DD_HH-MM-SS.png`; on a name clash, `-1`, `-2`, ...
 pub fn save_png(frame: &Frame, area: Rect, dir: &Path, prefix: &str) -> Result<PathBuf, String> {
     let png = frame.png(area)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{dir:?}: {e}"))?;
