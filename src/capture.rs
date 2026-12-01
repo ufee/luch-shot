@@ -1,6 +1,6 @@
 use windows::Win32::Graphics::Gdi::{BitBlt, GetDC, ReleaseDC, SRCCOPY};
 
-use crate::winutil::{screen_bounds, Dib};
+use crate::winutil::{Dib, screen_bounds};
 
 /// Минимальный размер выделения; меньше — считается отменой.
 pub const MIN_SELECTION: i32 = 4;

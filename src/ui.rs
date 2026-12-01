@@ -1,22 +1,22 @@
 use std::ptr::null_mut;
 
-use windows::core::BOOL;
 use windows::Win32::Graphics::Gdi::HDC;
 use windows::Win32::Graphics::GdiPlus::{
-    GdipAddPathArc, GdipClosePathFigure, GdipCreateBitmapFromScan0, GdipCreateFont,
-    GdipCreateFontFamilyFromName, GdipCreateFromHDC, GdipCreatePath, GdipCreatePen1,
-    GdipCreateSolidFill, GdipCreateStringFormat, GdipDeleteBrush, GdipDeleteFont,
-    GdipDeleteFontFamily, GdipDeleteGraphics, GdipDeletePath, GdipDeletePen, GdipDeleteStringFormat,
-    GdipDisposeImage, GdipDrawImageRectI, GdipDrawPath, GdipDrawString, GdipFillPath,
-    GdipGetImageGraphicsContext, GdipMeasureString, GdipSetCompositingMode,
+    CompositingModeSourceOver, FillModeAlternate, GdipAddPathArc, GdipClosePathFigure,
+    GdipCreateBitmapFromScan0, GdipCreateFont, GdipCreateFontFamilyFromName, GdipCreateFromHDC,
+    GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill, GdipCreateStringFormat, GdipDeleteBrush,
+    GdipDeleteFont, GdipDeleteFontFamily, GdipDeleteGraphics, GdipDeletePath, GdipDeletePen,
+    GdipDeleteStringFormat, GdipDisposeImage, GdipDrawImageRectI, GdipDrawPath, GdipDrawString,
+    GdipFillPath, GdipGetImageGraphicsContext, GdipMeasureString, GdipSetCompositingMode,
     GdipSetInterpolationMode, GdipSetPixelOffsetMode, GdipSetSmoothingMode,
     GdipSetStringFormatAlign, GdipSetStringFormatFlags, GdipSetStringFormatLineAlign,
     GdipSetTextRenderingHint, GdiplusShutdown, GdiplusStartup, GdiplusStartupInput,
-    GdiplusStartupOutput, CompositingModeSourceOver, FillModeAlternate,
-    InterpolationModeHighQualityBicubic, PixelOffsetModeHighQuality, RectF, SmoothingModeAntiAlias,
-    StringAlignmentNear, StringFormatFlagsNoWrap, TextRenderingHintAntiAlias, UnitPixel, GpBitmap,
-    GpBrush, GpFont, GpFontFamily, GpGraphics, GpPath, GpPen, GpSolidFill, GpStringFormat,
+    GdiplusStartupOutput, GpBitmap, GpBrush, GpFont, GpFontFamily, GpGraphics, GpPath, GpPen,
+    GpSolidFill, GpStringFormat, InterpolationModeHighQualityBicubic, PixelOffsetModeHighQuality,
+    RectF, SmoothingModeAntiAlias, StringAlignmentNear, StringFormatFlagsNoWrap,
+    TextRenderingHintAntiAlias, UnitPixel,
 };
+use windows::core::BOOL;
 use windows::core::PCWSTR;
 
 use crate::winutil::{pcw, wide};
@@ -222,13 +222,8 @@ impl Art {
 fn create_bitmap(buf: &[u8], w: i32, h: i32) -> *mut GpBitmap {
     unsafe {
         let mut bmp: *mut GpBitmap = null_mut();
-        let status =
-            GdipCreateBitmapFromScan0(w, h, w * 4, FMT_ARGB, Some(buf.as_ptr()), &mut bmp);
-        if status.0 != 0 {
-            null_mut()
-        } else {
-            bmp
-        }
+        let status = GdipCreateBitmapFromScan0(w, h, w * 4, FMT_ARGB, Some(buf.as_ptr()), &mut bmp);
+        if status.0 != 0 { null_mut() } else { bmp }
     }
 }
 
@@ -284,6 +279,7 @@ impl Canvas {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn stroke_round(&self, x: f32, y: f32, w: f32, h: f32, r: f32, argb: u32, width: f32) {
         unsafe {
             let mut path: *mut GpPath = null_mut();
@@ -327,7 +323,15 @@ impl Canvas {
         }
     }
 
-    pub fn text(&self, text: &str, x: f32, y: f32, size_px: f32, bold: bool, argb: u32) -> (f32, f32) {
+    pub fn text(
+        &self,
+        text: &str,
+        x: f32,
+        y: f32,
+        size_px: f32,
+        bold: bool,
+        argb: u32,
+    ) -> (f32, f32) {
         let mut size = (0.0f32, 0.0f32);
         unsafe {
             let name = wide("Segoe UI");
@@ -562,7 +566,14 @@ pub fn render_palette(selected: usize, hover: Option<usize>, m: Metrics) -> Art 
             );
         }
         let hex = crate::config::COLORS[i];
-        g.fill_round(x, y, cw as f32, ch as f32, m.swatch_radius(), color_argb(hex));
+        g.fill_round(
+            x,
+            y,
+            cw as f32,
+            ch as f32,
+            m.swatch_radius(),
+            color_argb(hex),
+        );
         g.stroke_round(
             x + m.f(0.5),
             y + m.f(0.5),
@@ -590,14 +601,7 @@ pub fn render_label(text: &str, m: Metrics) -> Art {
     let h = th.ceil() as i32 + m.label_pad_y() * 2;
     let art = Art::new(w.max(m.px(12.0)), h.max(m.px(12.0)));
     if let Some(g) = art.graphics() {
-        g.fill_round(
-            0.0,
-            0.0,
-            w as f32,
-            h as f32,
-            m.label_radius(),
-            0xEB10_1219,
-        );
+        g.fill_round(0.0, 0.0, w as f32, h as f32, m.label_radius(), 0xEB10_1219);
         g.text(
             text,
             m.label_pad_x() as f32,

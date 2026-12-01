@@ -33,12 +33,12 @@ pub fn error(msg: &str) {
 fn write(level: &str, msg: &str) {
     let Some(path) = PATH.get() else { return };
 
-    if let Ok(meta) = std::fs::metadata(path) {
-        if meta.len() > MAX_BYTES {
-            let rotated = path.with_file_name("luch.1.log");
-            let _ = std::fs::remove_file(&rotated);
-            let _ = std::fs::rename(path, rotated);
-        }
+    if let Ok(meta) = std::fs::metadata(path)
+        && meta.len() > MAX_BYTES
+    {
+        let rotated = path.with_file_name("luch.1.log");
+        let _ = std::fs::remove_file(&rotated);
+        let _ = std::fs::rename(path, rotated);
     }
 
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {

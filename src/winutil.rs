@@ -1,14 +1,14 @@
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
-use windows::core::PCWSTR;
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
-    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+    DeleteDC, DeleteObject, GetDC, HBITMAP, HDC, HGDIOBJ, ReleaseDC, SelectObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
+use windows::core::PCWSTR;
 
 /// UTF-16 строка с завершающим нулём для Win32.
 pub fn wide(s: &str) -> Vec<u16> {
@@ -58,7 +58,8 @@ impl Dib {
 
             let screen = GetDC(None);
             let mut bits: *mut c_void = null_mut();
-            let hbmp = CreateDIBSection(Some(screen), &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+            let hbmp =
+                CreateDIBSection(Some(screen), &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
             let hdc = CreateCompatibleDC(Some(screen));
             ReleaseDC(None, screen);
             if hdc.0.is_null() || bits.is_null() {

@@ -2,19 +2,18 @@ use std::cell::{Cell, RefCell};
 
 use windows::Win32::Foundation::{HINSTANCE, HWND};
 use windows::Win32::Graphics::Gdi::{
-    AlphaBlend, BeginPaint, BitBlt, EndPaint, InvalidateRect, BLENDFUNCTION, PAINTSTRUCT, SRCCOPY,
+    AlphaBlend, BLENDFUNCTION, BeginPaint, BitBlt, EndPaint, InvalidateRect, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, RegisterHotKey, ReleaseCapture, SetActiveWindow, SetCapture, SetFocus,
-    UnregisterHotKey,
-    MOD_NOREPEAT, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_SNAPSHOT,
+    GetKeyState, MOD_NOREPEAT, RegisterHotKey, ReleaseCapture, SetActiveWindow, SetCapture,
+    SetFocus, UnregisterHotKey, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_SNAPSHOT,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, CreateWindowExW, DestroyWindow, GetForegroundWindow, GetWindowThreadProcessId,
-    KillTimer, SetForegroundWindow, SetTimer, ShowWindow, SW_SHOW,
-    SW_SHOWNORMAL, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    BringWindowToTop, CreateWindowExW, DestroyWindow, GetForegroundWindow,
+    GetWindowThreadProcessId, KillTimer, SW_SHOW, SW_SHOWNORMAL, SetForegroundWindow, SetTimer,
+    ShowWindow, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::capture::{self, Frame, Rect};
@@ -22,9 +21,9 @@ use crate::config::Config;
 use crate::log;
 use crate::storage;
 use crate::tray::{self, Tray};
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use crate::ui::{self, Art, Icons, Metrics};
-use crate::winutil::{pcw, wide, Dib};
+use crate::winutil::{Dib, pcw, wide};
+use windows::Win32::UI::HiDpi::GetDpiForSystem;
 
 pub const OVERLAY_CLASS: &str = "LuchOverlay";
 pub const MAIN_CLASS: &str = "LuchMain";
@@ -177,26 +176,24 @@ impl Overlay {
         // готовый затемнённый фон: перерисовываем только изменившиеся области
         let dim_bg = Dib::new(width, height).ok_or("не удалось создать фон затемнения")?;
         unsafe {
-            let _ = BitBlt(dim_bg.hdc, 0, 0, width, height, Some(base.hdc), 0, 0, SRCCOPY);
+            let _ = BitBlt(
+                dim_bg.hdc,
+                0,
+                0,
+                width,
+                height,
+                Some(base.hdc),
+                0,
+                0,
+                SRCCOPY,
+            );
             let blend = BLENDFUNCTION {
                 BlendOp: 0,
                 BlendFlags: 0,
                 SourceConstantAlpha: 158,
                 AlphaFormat: 0,
             };
-            let _ = AlphaBlend(
-                dim_bg.hdc,
-                0,
-                0,
-                width,
-                height,
-                dim.hdc,
-                0,
-                0,
-                1,
-                1,
-                blend,
-            );
+            let _ = AlphaBlend(dim_bg.hdc, 0, 0, width, height, dim.hdc, 0, 0, 1, 1, blend);
         }
 
         let hwnd = create_overlay_window(vx, vy, width, height)?;
@@ -250,7 +247,8 @@ impl Overlay {
     }
 
     fn update_select(&mut self, x: i32, y: i32) {
-        let r = Rect::from_points(self.anchor.0, self.anchor.1, x, y).clamp(self.width, self.height);
+        let r =
+            Rect::from_points(self.anchor.0, self.anchor.1, x, y).clamp(self.width, self.height);
         self.sel = Some(r);
         self.maybe_rebuild_beam(false);
         self.invalidate();
@@ -272,10 +270,10 @@ impl Overlay {
             if self.beam_sel == Some(sel) {
                 return;
             }
-            if let Some(at) = self.beam_at {
-                if at.elapsed().as_millis() < 45 {
-                    return;
-                }
+            if let Some(at) = self.beam_at
+                && at.elapsed().as_millis() < 45
+            {
+                return;
             }
         }
         self.rebuild_beam();
@@ -353,11 +351,7 @@ impl Overlay {
             None => true,
         };
         if stale {
-            self.panel_art = Some((
-                key.0,
-                key.1,
-                ui::render_panel(icons, key.0, key.1, self.m),
-            ));
+            self.panel_art = Some((key.0, key.1, ui::render_panel(icons, key.0, key.1, self.m)));
         }
     }
 
@@ -393,20 +387,21 @@ impl Overlay {
 
         // метка размера
         let mut label_rect: Option<Rect> = None;
-        if let Some(r) = self.sel {
-            if r.w > 0 && r.h > 0 {
-                let text = format!("{} × {}", r.w, r.h);
-                self.ensure_label(&text);
-                if let Some((_, art)) = &self.label_art {
-                    let lx = r.x.clamp(0, (self.width - art.w).max(0));
-                    let ly = (r.y - art.h - self.m.px(6.0)).clamp(0, (self.height - art.h).max(0));
-                    label_rect = Some(Rect {
-                        x: lx,
-                        y: ly,
-                        w: art.w,
-                        h: art.h,
-                    });
-                }
+        if let Some(r) = self.sel
+            && r.w > 0
+            && r.h > 0
+        {
+            let text = format!("{} × {}", r.w, r.h);
+            self.ensure_label(&text);
+            if let Some((_, art)) = &self.label_art {
+                let lx = r.x.clamp(0, (self.width - art.w).max(0));
+                let ly = (r.y - art.h - self.m.px(6.0)).clamp(0, (self.height - art.h).max(0));
+                label_rect = Some(Rect {
+                    x: lx,
+                    y: ly,
+                    w: art.w,
+                    h: art.h,
+                });
             }
         }
 
@@ -467,37 +462,38 @@ impl Overlay {
                 }
             }
 
-            if let Some(r) = self.sel {
-                if let Some(rc) = intersect_rect(r, region) {
-                    let _ = BitBlt(
-                        self.back.hdc,
-                        rc.x,
-                        rc.y,
-                        rc.w,
-                        rc.h,
-                        Some(self.base.hdc),
-                        rc.x,
-                        rc.y,
-                        SRCCOPY,
-                    );
-                }
+            if let Some(r) = self.sel
+                && let Some(rc) = intersect_rect(r, region)
+            {
+                let _ = BitBlt(
+                    self.back.hdc,
+                    rc.x,
+                    rc.y,
+                    rc.w,
+                    rc.h,
+                    Some(self.base.hdc),
+                    rc.x,
+                    rc.y,
+                    SRCCOPY,
+                );
             }
 
             if let Some(g) = ui::Canvas::from_hdc(self.back.hdc) {
-                if let Some(r) = self.sel {
-                    if r.w > 0 && r.h > 0 {
-                        let stroke = self.m.stroke();
-                        g.stroke_rect(
-                            r.x as f32 + stroke / 2.0,
-                            r.y as f32 + stroke / 2.0,
-                            r.w as f32 - stroke,
-                            r.h as f32 - stroke,
-                            ui::BORDER,
-                            stroke,
-                        );
-                        if let (Some(lr), Some((_, art))) = (label_rect, &self.label_art) {
-                            g.draw_image(art.bmp, lr.x, lr.y, art.w, art.h);
-                        }
+                if let Some(r) = self.sel
+                    && r.w > 0
+                    && r.h > 0
+                {
+                    let stroke = self.m.stroke();
+                    g.stroke_rect(
+                        r.x as f32 + stroke / 2.0,
+                        r.y as f32 + stroke / 2.0,
+                        r.w as f32 - stroke,
+                        r.h as f32 - stroke,
+                        ui::BORDER,
+                        stroke,
+                    );
+                    if let (Some(lr), Some((_, art))) = (label_rect, &self.label_art) {
+                        g.draw_image(art.bmp, lr.x, lr.y, art.w, art.h);
                     }
                 }
 
@@ -621,7 +617,12 @@ impl App {
     pub fn register_hotkey(&mut self) -> bool {
         unsafe {
             let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_ID);
-            match RegisterHotKey(Some(self.hwnd), HOTKEY_ID, MOD_NOREPEAT, VK_SNAPSHOT.0 as u32) {
+            match RegisterHotKey(
+                Some(self.hwnd),
+                HOTKEY_ID,
+                MOD_NOREPEAT,
+                VK_SNAPSHOT.0 as u32,
+            ) {
                 Ok(()) => {
                     self.hotkey_ok = true;
                     let _ = KillTimer(Some(self.hwnd), TIMER_HOTKEY);
@@ -684,10 +685,7 @@ impl App {
     fn close_overlay(&mut self) {
         if let Some(overlay) = self.overlay.take() {
             if overlay.paint_max_ms > 0.0 {
-                log::info(&format!(
-                    "кадр: макс {:.1} мс",
-                    overlay.paint_max_ms
-                ));
+                log::info(&format!("кадр: макс {:.1} мс", overlay.paint_max_ms));
             }
             unsafe {
                 let _ = DestroyWindow(overlay.hwnd);
@@ -711,7 +709,9 @@ impl App {
     }
 
     pub fn copy_selection(&mut self) {
-        let Some(overlay) = self.overlay.as_ref() else { return };
+        let Some(overlay) = self.overlay.as_ref() else {
+            return;
+        };
         let Some(sel) = overlay.sel else { return };
         if sel.is_empty() {
             return;
@@ -740,7 +740,9 @@ impl App {
     }
 
     pub fn save_selection(&mut self) {
-        let Some(overlay) = self.overlay.as_ref() else { return };
+        let Some(overlay) = self.overlay.as_ref() else {
+            return;
+        };
         let Some(sel) = overlay.sel else { return };
         if sel.is_empty() {
             return;
@@ -791,7 +793,9 @@ impl App {
     }
 
     pub fn toggle_palette(&mut self) {
-        let Some(overlay) = self.overlay.as_mut() else { return };
+        let Some(overlay) = self.overlay.as_mut() else {
+            return;
+        };
         match overlay.mode {
             Mode::Palette => overlay.mode = Mode::Selected,
             Mode::Selected => {
@@ -829,7 +833,9 @@ impl App {
     }
 
     pub fn on_mouse_move(&mut self, x: i32, y: i32) {
-        let Some(overlay) = self.overlay.as_mut() else { return };
+        let Some(overlay) = self.overlay.as_mut() else {
+            return;
+        };
         match overlay.mode {
             Mode::Selecting => overlay.update_select(x, y),
             Mode::Selected => {
@@ -853,7 +859,9 @@ impl App {
 
     pub fn on_lbutton_down(&mut self, x: i32, y: i32) {
         let action = {
-            let Some(overlay) = self.overlay.as_mut() else { return };
+            let Some(overlay) = self.overlay.as_mut() else {
+                return;
+            };
             if overlay.mode == Mode::Palette {
                 if let Some(index) = overlay.hit_palette(x, y) {
                     Some(Action::Pick(index))
@@ -901,31 +909,31 @@ impl App {
 
     pub fn on_lbutton_up(&mut self, _x: i32, _y: i32) {
         let mut cancel = false;
-        if let Some(overlay) = self.overlay.as_mut() {
-            if overlay.mode == Mode::Selecting {
-                unsafe {
-                    let _ = ReleaseCapture();
+        if let Some(overlay) = self.overlay.as_mut()
+            && overlay.mode == Mode::Selecting
+        {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            match overlay.sel {
+                Some(sel) if !sel.is_empty() => {
+                    overlay.mode = Mode::Selected;
+                    overlay.hover = None;
+                    overlay.panel_pos =
+                        panel_position(sel, overlay.width, overlay.height, overlay.m);
+                    overlay.palette_pos = palette_position(
+                        overlay.panel_pos,
+                        sel,
+                        overlay.width,
+                        overlay.height,
+                        overlay.m,
+                    );
+                    overlay.panel_art = None;
+                    overlay.maybe_rebuild_beam(true);
+                    overlay.invalidate();
+                    log::info(&format!("выделено {}×{}", sel.w, sel.h));
                 }
-                match overlay.sel {
-                    Some(sel) if !sel.is_empty() => {
-                        overlay.mode = Mode::Selected;
-                        overlay.hover = None;
-                        overlay.panel_pos =
-                            panel_position(sel, overlay.width, overlay.height, overlay.m);
-                        overlay.palette_pos = palette_position(
-                            overlay.panel_pos,
-                            sel,
-                            overlay.width,
-                            overlay.height,
-                            overlay.m,
-                        );
-                        overlay.panel_art = None;
-                        overlay.maybe_rebuild_beam(true);
-                        overlay.invalidate();
-                        log::info(&format!("выделено {}×{}", sel.w, sel.h));
-                    }
-                    _ => cancel = true,
-                }
+                _ => cancel = true,
             }
         }
         if cancel {
@@ -941,10 +949,8 @@ impl App {
         let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
         match vk {
             v if v == VK_ESCAPE.0 as u32 => {
-                let palette_open = matches!(
-                    self.overlay.as_ref().map(|o| o.mode),
-                    Some(Mode::Palette)
-                );
+                let palette_open =
+                    matches!(self.overlay.as_ref().map(|o| o.mode), Some(Mode::Palette));
                 if palette_open {
                     self.toggle_palette();
                 } else {
@@ -1065,7 +1071,7 @@ impl Drop for App {
 unsafe fn force_foreground(hwnd: HWND) {
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        keybd_event, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_MENU,
+        KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_MENU, keybd_event,
     };
 
     if GetForegroundWindow() == hwnd {
@@ -1094,7 +1100,8 @@ unsafe fn force_foreground(hwnd: HWND) {
     let _ = SetFocus(Some(hwnd));
 }
 
-fn create_overlay_window(x: i32, y: i32, w: i32, h: i32) -> Result<HWND, String> {    unsafe {
+fn create_overlay_window(x: i32, y: i32, w: i32, h: i32) -> Result<HWND, String> {
+    unsafe {
         let hinst = GetModuleHandleW(None).map_err(|e| format!("GetModuleHandleW: {e}"))?;
         let class = wide(OVERLAY_CLASS);
         let title = wide("Luch");
@@ -1335,7 +1342,3 @@ pub fn preview_beam(src: &std::path::Path, dst: &std::path::Path) -> bool {
     )
     .is_ok()
 }
-
-
-
-
