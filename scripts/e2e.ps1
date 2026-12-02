@@ -231,5 +231,45 @@ try {
 }
 Stop-Luch
 
+# --- T12: resize by a corner and an edge -> clipboard ---------------------------------
+try {
+    Start-Luch
+    Drag $sx1 $sy1 $sx2 $sy2
+    # the bottom right corner out by 100 x 60, then the left edge in by 40
+    Drag $sx2 $sy2 ($sx2 + 100) ($sy2 + 60)
+    $midY = [int](($sy1 + $sy2) / 2)
+    Drag $sx1 $midY ($sx1 + 40) $midY
+    Shot (Join-Path $root "overlay-resized.png")
+    Press 0x0D
+    Start-Sleep -Milliseconds 500
+    $size = (Clipboard-ImageSize).Trim()
+    $want = "$($sx2 + 100 - $sx1 - 40)x$($sy2 + 60 - $sy1)"
+    $results += if ($size -eq $want) {
+        "T12 ресайз: OK — в буфере $size"
+    } else {
+        "T12 ресайз: FAIL — в буфере '$size', ждали $want"
+    }
+} catch {
+    $results += "T12 ресайз: FAIL — $_"
+}
+Stop-Luch
+
+# --- T13: beam off in the config (shot for a visual check) -----------------------------
+$cfgPath = Join-Path $env:APPDATA "Luch\config.json"
+$cfgText = Get-Content $cfgPath -Raw -Encoding UTF8
+try {
+    $cfg = $cfgText | ConvertFrom-Json
+    $cfg | Add-Member -NotePropertyName beam -NotePropertyValue $false -Force
+    [System.IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 5))
+    Start-Luch
+    Drag $sx1 $sy1 $sx2 $sy2
+    Shot (Join-Path $root "overlay-no-beam.png")
+    $results += "T13 без луча: снимок overlay-no-beam.png, луча быть не должно"
+} catch {
+    $results += "T13 без луча: FAIL — $_"
+}
+Stop-Luch
+[System.IO.File]::WriteAllText($cfgPath, $cfgText)
+
 "=== Итог ==="
 $results | ForEach-Object { $_ }
