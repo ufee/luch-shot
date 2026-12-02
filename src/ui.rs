@@ -1,25 +1,28 @@
 use std::ptr::null_mut;
 
+use windows::Win32::Foundation::{COLORREF, RECT, SIZE};
+use windows::Win32::Graphics::Gdi::{
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET,
+    DeleteObject, FW_BOLD, FillRect, GdiFlush, GetTextExtentPoint32W, HFONT, HGDIOBJ,
+    OUT_TT_PRECIS, SelectObject, SetBkMode, SetTextColor, TRANSPARENT, TextOutW,
+};
 use windows::Win32::Graphics::Gdi::{HDC, HRGN};
 use windows::Win32::Graphics::GdiPlus::{
     CombineModeReplace, CompositingModeSourceOver, FillModeAlternate, GdipAddPathArc,
-    GdipClosePathFigure, GdipCreateBitmapFromScan0, GdipCreateFont, GdipCreateFontFamilyFromName,
-    GdipCreateFromHDC, GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill, GdipCreateStringFormat,
-    GdipDeleteBrush, GdipDeleteFont, GdipDeleteFontFamily, GdipDeleteGraphics, GdipDeletePath,
-    GdipDeletePen, GdipDeleteStringFormat, GdipDisposeImage, GdipDrawImageRectI, GdipDrawPath,
-    GdipDrawString, GdipFillPath, GdipGetImageGraphicsContext, GdipMeasureString, GdipSetClipHrgn,
-    GdipSetCompositingMode, GdipSetInterpolationMode, GdipSetPixelOffsetMode, GdipSetSmoothingMode,
-    GdipSetStringFormatAlign, GdipSetStringFormatFlags, GdipSetStringFormatLineAlign,
-    GdipSetTextRenderingHint, GdiplusShutdown, GdiplusStartup, GdiplusStartupInput,
-    GdiplusStartupOutput, GpBitmap, GpBrush, GpFont, GpFontFamily, GpGraphics, GpPath, GpPen,
-    GpSolidFill, GpStringFormat, InterpolationModeHighQualityBicubic, PixelOffsetModeHighQuality,
-    RectF, SmoothingModeAntiAlias, StringAlignmentNear, StringFormatFlagsNoWrap,
-    TextRenderingHintAntiAlias, UnitPixel,
+    GdipAddPathLine, GdipClosePathFigure, GdipCreateBitmapFromScan0, GdipCreateFromHDC,
+    GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteGraphics,
+    GdipDeletePath, GdipDeletePen, GdipDisposeImage, GdipDrawImageRectI, GdipDrawPath,
+    GdipFillPath, GdipGetImageGraphicsContext, GdipSetClipHrgn, GdipSetCompositingMode,
+    GdipSetInterpolationMode, GdipSetPenEndCap, GdipSetPenLineJoin, GdipSetPenStartCap,
+    GdipSetPixelOffsetMode, GdipSetSmoothingMode, GdipStartPathFigure, GdiplusShutdown,
+    GdiplusStartup, GdiplusStartupInput, GdiplusStartupOutput, GpBitmap, GpBrush, GpGraphics,
+    GpPath, GpPen, GpSolidFill, InterpolationModeHighQualityBicubic, LineCapRound, LineJoinRound,
+    PixelOffsetModeHighQuality, SmoothingModeAntiAlias, UnitPixel,
 };
 use windows::core::BOOL;
 use windows::core::PCWSTR;
 
-use crate::winutil::{pcw, wide};
+use crate::winutil::{Dib, pcw, wide};
 
 /// PixelFormat32bppARGB
 const FMT_ARGB: i32 = 0x0026_200A;
@@ -199,12 +202,6 @@ impl Art {
         Art { bmp, buf, w, h }
     }
 
-    pub fn from_bgra(w: i32, h: i32, buf: Vec<u8>) -> Art {
-        assert!(buf.len() >= (w * h * 4) as usize);
-        let bmp = create_bitmap(&buf, w, h);
-        Art { bmp, buf, w, h }
-    }
-
     pub fn graphics(&self) -> Option<Canvas> {
         if self.bmp.is_null() {
             return None;
@@ -258,7 +255,6 @@ impl Canvas {
             let _ = GdipSetPixelOffsetMode(g, PixelOffsetModeHighQuality);
             let _ = GdipSetCompositingMode(g, CompositingModeSourceOver);
             let _ = GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
-            let _ = GdipSetTextRenderingHint(g, TextRenderingHintAntiAlias);
         }
         Canvas { g }
     }
@@ -304,6 +300,20 @@ impl Canvas {
         }
     }
 
+    /// Icon stroke with round caps and joins.
+    fn stroke_icon(&self, path: *mut GpPath, argb: u32, width: f32) {
+        unsafe {
+            let mut pen: *mut GpPen = null_mut();
+            if GdipCreatePen1(argb, width, UnitPixel, &mut pen).0 == 0 {
+                let _ = GdipSetPenStartCap(pen, LineCapRound);
+                let _ = GdipSetPenEndCap(pen, LineCapRound);
+                let _ = GdipSetPenLineJoin(pen, LineJoinRound);
+                let _ = GdipDrawPath(self.g, pen, path);
+                let _ = GdipDeletePen(pen);
+            }
+        }
+    }
+
     fn stroke_path(&self, path: *mut GpPath, argb: u32, width: f32) {
         unsafe {
             let mut pen: *mut GpPen = null_mut();
@@ -329,86 +339,6 @@ impl Canvas {
             let _ = GdipDrawImageRectI(self.g, image as *mut _, x, y, w, h);
         }
     }
-
-    pub fn text(
-        &self,
-        text: &str,
-        x: f32,
-        y: f32,
-        size_px: f32,
-        bold: bool,
-        argb: u32,
-    ) -> (f32, f32) {
-        let mut size = (0.0f32, 0.0f32);
-        unsafe {
-            let name = wide("Segoe UI");
-            let mut family: *mut GpFontFamily = null_mut();
-            if GdipCreateFontFamilyFromName(pcw(&name), null_mut(), &mut family).0 != 0 {
-                return size;
-            }
-            let mut font: *mut GpFont = null_mut();
-            let style = if bold { 1 } else { 0 };
-            if GdipCreateFont(family, size_px, style, UnitPixel, &mut font).0 != 0 {
-                let _ = GdipDeleteFontFamily(family);
-                return size;
-            }
-
-            let mut format: *mut GpStringFormat = null_mut();
-            let _ = GdipCreateStringFormat(0, 0, &mut format);
-            if !format.is_null() {
-                let _ = GdipSetStringFormatFlags(format, StringFormatFlagsNoWrap.0);
-                let _ = GdipSetStringFormatAlign(format, StringAlignmentNear);
-                let _ = GdipSetStringFormatLineAlign(format, StringAlignmentNear);
-            }
-
-            let layout = RectF {
-                X: x,
-                Y: y,
-                Width: 4096.0,
-                Height: 512.0,
-            };
-            let mut bbox = RectF::default();
-            let mut fitted = 0i32;
-            let mut lines = 0i32;
-            let wtext = wide(text);
-            if GdipMeasureString(
-                self.g,
-                pcw(&wtext),
-                -1,
-                font,
-                &layout,
-                format,
-                &mut bbox,
-                &mut fitted,
-                &mut lines,
-            )
-            .0 == 0
-            {
-                size = (bbox.Width, bbox.Height);
-            }
-
-            let mut brush: *mut GpSolidFill = null_mut();
-            if GdipCreateSolidFill(argb, &mut brush).0 == 0 {
-                let _ = GdipDrawString(
-                    self.g,
-                    pcw(&wtext),
-                    -1,
-                    font,
-                    &layout,
-                    format,
-                    brush as *const GpBrush,
-                );
-                let _ = GdipDeleteBrush(brush as *mut GpBrush);
-            }
-
-            if !format.is_null() {
-                let _ = GdipDeleteStringFormat(format);
-            }
-            let _ = GdipDeleteFont(font);
-            let _ = GdipDeleteFontFamily(family);
-        }
-        size
-    }
 }
 
 impl Drop for Canvas {
@@ -433,63 +363,186 @@ unsafe fn add_rect(path: *mut GpPath, x: f32, y: f32, w: f32, h: f32) {
     let _ = windows::Win32::Graphics::GdiPlus::GdipAddPathRectangle(path, x, y, w, h);
 }
 
-// --- icon atlas ---
+// --- panel icons ---
 
-pub const ICON_COUNT: usize = 8;
-const ICON_SRC: i32 = 64;
+const ICON_COLOR: u32 = 0xFFF0_F3F8;
 
-pub struct Icons {
-    cells: Vec<Art>,
+/// Pixel-snapped stroke path for the panel icons.
+///
+/// Icons are drawn on a 16-unit grid (one unit = one logical pixel) with a 2-unit stroke,
+/// coordinates given as stroke centers on grid lines. Each coordinate snaps to the device
+/// grid for the actual stroke width (`round(2 * scale)` px): on a pixel center for an odd
+/// width, on a pixel edge for an even one, keeping horizontal and vertical strokes on whole
+/// pixels at any DPI. Strokes span `3..13` or `2..14`, so the ink is 12 or 14 px wide,
+/// symmetric about the grid center: even sizes center exactly in the even-sized button.
+struct IconPath {
+    path: *mut GpPath,
+    ox: f32,
+    oy: f32,
+    scale: f32,
+    half: f32,
+    last: (f32, f32),
 }
 
-impl Icons {
-    pub fn load() -> Option<Icons> {
-        let bytes = include_bytes!("../assets/icons.png");
-        let img = image::load_from_memory(bytes).ok()?.to_rgba8();
-        let mut cells = Vec::with_capacity(ICON_COUNT);
-        for i in 0..ICON_COUNT {
-            let x0 = (i as i32 * ICON_SRC) as u32;
-            let mut buf = vec![0u8; (ICON_SRC * ICON_SRC * 4) as usize];
-            for row in 0..ICON_SRC as u32 {
-                for col in 0..ICON_SRC as u32 {
-                    let px = img.get_pixel(x0 + col, row);
-                    let idx = ((row * ICON_SRC as u32 + col) * 4) as usize;
-                    buf[idx] = px[2];
-                    buf[idx + 1] = px[1];
-                    buf[idx + 2] = px[0];
-                    buf[idx + 3] = px[3];
-                }
-            }
-            cells.push(Art::from_bgra(ICON_SRC, ICON_SRC, buf));
+impl IconPath {
+    fn new(ox: f32, oy: f32, scale: f32, width: f32) -> Option<IconPath> {
+        let mut path: *mut GpPath = null_mut();
+        if unsafe { GdipCreatePath(FillModeAlternate, &mut path) }.0 != 0 {
+            return None;
         }
-        Some(Icons { cells })
+        Some(IconPath {
+            path,
+            ox,
+            oy,
+            scale,
+            half: width / 2.0,
+            last: (0.0, 0.0),
+        })
     }
 
-    pub fn get(&self, index: usize) -> *mut GpBitmap {
-        self.cells.get(index).map(|a| a.bmp).unwrap_or(null_mut())
+    /// Device coordinate of a grid coordinate: the stroke's near edge lands on a whole pixel.
+    fn snap(&self, c: f32) -> f32 {
+        (c * self.scale - self.half).round() + self.half
     }
 
-    /// Releases GDI+ resources before GDI+ is shut down.
-    pub fn clear(&mut self) {
-        self.cells.clear();
+    fn pt(&self, x: f32, y: f32) -> (f32, f32) {
+        (self.ox + self.snap(x), self.oy + self.snap(y))
+    }
+
+    /// Starts a new open figure at a grid point.
+    fn m(&mut self, x: f32, y: f32) -> &mut Self {
+        unsafe {
+            let _ = GdipStartPathFigure(self.path);
+        }
+        self.last = self.pt(x, y);
+        self
+    }
+
+    fn l(&mut self, x: f32, y: f32) -> &mut Self {
+        let p = self.pt(x, y);
+        unsafe {
+            let _ = GdipAddPathLine(self.path, self.last.0, self.last.1, p.0, p.1);
+        }
+        self.last = p;
+        self
+    }
+
+    /// Line from the current point to the start of an elliptic arc inside the box between
+    /// two grid points, then the arc (angles clockwise from +x, in degrees).
+    fn arc(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, start: f32, sweep: f32) -> &mut Self {
+        let (ax, ay) = self.pt(x0, y0);
+        let (bx, by) = self.pt(x1, y1);
+        let (w, h) = (bx - ax, by - ay);
+        let at = |deg: f32| {
+            let a = deg.to_radians();
+            (
+                ax + w / 2.0 * (1.0 + a.cos()),
+                ay + h / 2.0 * (1.0 + a.sin()),
+            )
+        };
+        let from = at(start);
+        unsafe {
+            let _ = GdipAddPathLine(self.path, self.last.0, self.last.1, from.0, from.1);
+            let _ = GdipAddPathArc(self.path, ax, ay, w, h, start, sweep);
+        }
+        self.last = at(start + sweep);
+        self
+    }
+
+    /// Closed rounded rectangle between two grid points.
+    fn round_rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> &mut Self {
+        unsafe {
+            let _ = GdipStartPathFigure(self.path);
+        }
+        let (ax, ay) = self.pt(x0, y0);
+        let (bx, by) = self.pt(x1, y1);
+        unsafe {
+            add_round_rect(self.path, ax, ay, bx - ax, by - ay, r * self.scale);
+        }
+        self
+    }
+
+    fn close(&mut self) -> &mut Self {
+        unsafe {
+            let _ = GdipClosePathFigure(self.path);
+        }
+        self
     }
 }
 
-fn icon_index(button: usize) -> usize {
+impl Drop for IconPath {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = GdipDeletePath(self.path);
+        }
+    }
+}
+
+/// Draws the icon of panel button `button` into a 16-logical-px box at (x, y).
+fn draw_icon(g: &Canvas, button: usize, x: i32, y: i32, m: Metrics) {
+    let width = (2.0 * m.scale).round();
+    let Some(mut p) = IconPath::new(x as f32, y as f32, m.scale, width) else {
+        return;
+    };
     match button {
-        0 => 0, // arrow
-        1 => 1, // pen
-        2 => 2, // rect
-        3 => 3, // text
-        5 => 4, // undo
-        6 => 5, // save
-        7 => 6, // copy
-        8 => 7, // close
-        _ => 0,
+        // arrow
+        0 => {
+            p.m(3.0, 13.0).l(13.0, 3.0);
+            p.m(8.0, 3.0).l(13.0, 3.0).l(13.0, 8.0);
+        }
+        // pen
+        1 => {
+            p.m(2.0, 14.0)
+                .l(5.0, 13.0)
+                .l(14.0, 4.0)
+                .l(12.0, 2.0)
+                .l(3.0, 11.0)
+                .close();
+            p.m(11.0, 3.0).l(13.0, 5.0);
+        }
+        // rectangle
+        2 => {
+            p.round_rect(2.0, 3.0, 14.0, 13.0, 2.0);
+        }
+        // text
+        3 => {
+            p.m(4.0, 3.0).l(12.0, 3.0);
+            p.m(8.0, 3.0).l(8.0, 13.0);
+        }
+        // undo
+        5 => {
+            p.m(5.0, 8.0).l(2.0, 5.0).l(5.0, 2.0);
+            p.m(2.0, 5.0)
+                .arc(5.0, 5.0, 14.0, 14.0, 270.0, 180.0)
+                .l(6.0, 14.0);
+        }
+        // save
+        6 => {
+            p.m(8.0, 2.0).l(8.0, 10.0);
+            p.m(5.0, 7.0).l(8.0, 10.0).l(11.0, 7.0);
+            p.m(4.0, 12.0)
+                .arc(4.0, 12.0, 6.0, 14.0, 180.0, -90.0)
+                .arc(10.0, 12.0, 12.0, 14.0, 90.0, -90.0)
+                .l(12.0, 12.0);
+        }
+        // copy
+        7 => {
+            p.round_rect(7.0, 7.0, 14.0, 14.0, 1.5);
+            p.m(2.0, 11.0)
+                .arc(2.0, 2.0, 5.0, 5.0, 180.0, 90.0)
+                .l(11.0, 2.0);
+        }
+        // close
+        8 => {
+            p.m(3.0, 3.0).l(13.0, 13.0);
+            p.m(13.0, 3.0).l(3.0, 13.0);
+        }
+        _ => return,
     }
+    g.stroke_icon(p.path, ICON_COLOR, width);
 }
 
-pub fn render_panel(icons: &Icons, hover: Option<usize>, color: u32, m: Metrics) -> Art {
+pub fn render_panel(hover: Option<usize>, color: u32, m: Metrics) -> Art {
     let margin = m.panel_margin();
     let (pw, ph) = (m.panel_w(), m.panel_h());
     let art = Art::new(pw + margin * 2, ph + margin * 2);
@@ -519,9 +572,8 @@ pub fn render_panel(icons: &Icons, hover: Option<usize>, color: u32, m: Metrics)
             if hover == Some(i) {
                 g.fill_round(x, y, bw as f32, bh as f32, m.btn_radius(), HOVER);
             }
-            let icon = icons.get(icon_index(i));
             let inset = (m.btn() - m.icon()) / 2;
-            g.draw_image(icon, x as i32 + inset, y as i32 + inset, m.icon(), m.icon());
+            draw_icon(&g, i, x as i32 + inset, y as i32 + inset, m);
         }
     }
 
@@ -595,30 +647,147 @@ pub fn render_palette(selected: usize, hover: Option<usize>, m: Metrics) -> Art 
     art
 }
 
+/// Opaque, so the badge text can use ClearType like the rest of the desktop.
+const LABEL_BG: u32 = 0xFF10_1219;
+
+/// ClearType text drawn by GDI, the same renderer as the rest of the desktop.
+/// GDI+ draws ClearType only on surfaces it can't share with us, and grayscale
+/// antialiasing looks blurry next to system text.
+struct GdiText {
+    font: HFONT,
+    text: Vec<u16>,
+}
+
+impl GdiText {
+    fn new(text: &str, px: i32) -> Option<GdiText> {
+        let face = wide("Segoe UI");
+        let font = unsafe {
+            CreateFontW(
+                -px,
+                0,
+                0,
+                0,
+                FW_BOLD.0 as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                OUT_TT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY,
+                0,
+                pcw(&face),
+            )
+        };
+        (!font.is_invalid()).then(|| GdiText {
+            font,
+            text: text.encode_utf16().collect(),
+        })
+    }
+
+    /// Opaque `bg` (ARGB) surface with the text at (x, y); returns it and the text's advance box.
+    fn draw(&self, w: i32, h: i32, x: i32, y: i32, bg: u32) -> Option<(Dib, (i32, i32))> {
+        let dib = Dib::new(w, h)?;
+        let mut size = SIZE::default();
+        unsafe {
+            let brush = CreateSolidBrush(colorref(bg));
+            let rect = RECT {
+                left: 0,
+                top: 0,
+                right: w,
+                bottom: h,
+            };
+            FillRect(dib.hdc, &rect, brush);
+            let _ = DeleteObject(HGDIOBJ(brush.0));
+            let old = SelectObject(dib.hdc, HGDIOBJ(self.font.0));
+            SetBkMode(dib.hdc, TRANSPARENT);
+            SetTextColor(dib.hdc, COLORREF(0x00FF_FFFF));
+            let _ = GetTextExtentPoint32W(dib.hdc, &self.text, &mut size);
+            let _ = TextOutW(dib.hdc, x, y, &self.text);
+            SelectObject(dib.hdc, old);
+            let _ = GdiFlush();
+        }
+        Some((dib, (size.cx, size.cy)))
+    }
+}
+
+impl Drop for GdiText {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DeleteObject(HGDIOBJ(self.font.0));
+        }
+    }
+}
+
+/// ARGB → GDI COLORREF (0x00BBGGRR).
+fn colorref(argb: u32) -> COLORREF {
+    let [b, g, r, _] = argb.to_le_bytes();
+    COLORREF(u32::from_le_bytes([r, g, b, 0]))
+}
+
 /// Selection size badge: `W × H`.
 pub fn render_label(text: &str, m: Metrics) -> Art {
-    let font = m.label_font();
-    let probe = Art::new(m.px(360.0), m.px(60.0));
-    let (tw, th) = probe
-        .graphics()
-        .map(|g| g.text(text, 0.0, 0.0, font, true, 0xFFFF_FFFF))
-        .unwrap_or((m.f(40.0), m.f(13.0)));
+    let fallback = || Art::new(m.px(12.0), m.px(12.0));
+    let Some(gdi) = GdiText::new(text, m.label_font().round() as i32) else {
+        return fallback();
+    };
+    // The layout box of a font is not symmetric around the glyphs (Segoe UI has more room
+    // above the digits than below), so the text is centered by its actual ink. Hinted text
+    // is identical under whole-pixel shifts, so the probe's ink box is exact.
+    let origin = m.px(8.0);
+    let Some((probe, (tw, th))) = gdi.draw(m.px(360.0), m.px(60.0), origin, origin, LABEL_BG)
+    else {
+        return fallback();
+    };
+    let ink = ink_box(probe.as_slice(), probe.w, probe.h, LABEL_BG);
 
-    let w = tw.ceil() as i32 + m.label_pad_x() * 2;
-    let h = th.ceil() as i32 + m.label_pad_y() * 2;
-    let art = Art::new(w.max(m.px(12.0)), h.max(m.px(12.0)));
+    let mut w = (tw + m.label_pad_x() * 2).max(m.px(12.0));
+    let mut h = (th + m.label_pad_y() * 2).max(m.px(12.0));
+    // An odd free space can't be split evenly: grow the badge by a pixel instead.
+    if let Some((x0, y0, x1, y1)) = ink {
+        w += (w - (x1 - x0)) % 2;
+        h += (h - (y1 - y0)) % 2;
+    }
+    let (tx, ty) = match ink {
+        Some((x0, y0, x1, y1)) => (
+            (w - (x1 - x0)) / 2 - (x0 - origin),
+            (h - (y1 - y0)) / 2 - (y0 - origin),
+        ),
+        None => (m.label_pad_x(), m.label_pad_y()),
+    };
+    // Text colors from the opaque surface under the alpha of the rounded badge.
+    let Some((face, _)) = gdi.draw(w, h, tx, ty, LABEL_BG) else {
+        return fallback();
+    };
+    let mut art = Art::new(w, h);
     if let Some(g) = art.graphics() {
-        g.fill_round(0.0, 0.0, w as f32, h as f32, m.label_radius(), 0xEB10_1219);
-        g.text(
-            text,
-            m.label_pad_x() as f32,
-            m.label_pad_y() as f32,
-            font,
-            true,
-            0xFFFF_FFFF,
-        );
+        g.fill_round(0.0, 0.0, w as f32, h as f32, m.label_radius(), LABEL_BG);
+    }
+    let (dst, _) = art.buf.as_chunks_mut::<4>();
+    let (src, _) = face.as_slice().as_chunks::<4>();
+    for (d, s) in dst.iter_mut().zip(src) {
+        d[..3].copy_from_slice(&s[..3]);
     }
     art
+}
+
+/// Bounding box of the pixels of a BGRA buffer that differ from the background `bg` (ARGB):
+/// (x0, y0, x1, y1), exclusive end.
+fn ink_box(buf: &[u8], w: i32, h: i32, bg: u32) -> Option<(i32, i32, i32, i32)> {
+    let bg = bg.to_le_bytes(); // ARGB in memory: B, G, R, A
+    let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 4) as usize;
+            if buf[i..i + 3] != bg[..3] {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x + 1);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    (x1 > x0).then_some((x0, y0, x1, y1))
 }
 
 /// Debug rendering of the panel and palette to PNG (`--preview` mode).
@@ -627,11 +796,8 @@ pub fn preview(path: &std::path::Path) -> bool {
         Some(g) => g,
         None => return false,
     };
-    let Some(icons) = Icons::load() else {
-        return false;
-    };
     let m = Metrics::new(96);
-    let panel = render_panel(&icons, Some(7), color_argb("#E11D1D"), m);
+    let panel = render_panel(Some(7), color_argb("#E11D1D"), m);
     let palette = render_palette(1, Some(3), m);
     let label = render_label("660 × 372", m);
 
@@ -675,6 +841,17 @@ pub fn preview(path: &std::path::Path) -> bool {
     blit(&label, 40, 20);
     blit(&panel, 40, 60);
     blit(&palette, 460, 40);
+    // HiDPI: the icons must stay on whole pixels at fractional scales too
+    blit(
+        &render_panel(None, color_argb("#E11D1D"), Metrics::new(144)),
+        40,
+        190,
+    );
+    blit(
+        &render_panel(None, color_argb("#E11D1D"), Metrics::new(192)),
+        40,
+        270,
+    );
 
     let img = image::RgbaImage::from_raw(w as u32, h as u32, out).unwrap();
     image::save_buffer(

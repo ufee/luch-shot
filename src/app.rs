@@ -23,7 +23,7 @@ use crate::config::Config;
 use crate::log;
 use crate::storage;
 use crate::tray::{self, Tray};
-use crate::ui::{self, Art, Icons, Metrics};
+use crate::ui::{self, Art, Metrics};
 use crate::winutil::{Dib, pcw, wide};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 
@@ -597,14 +597,14 @@ impl Overlay {
         None
     }
 
-    fn ensure_panel(&mut self, icons: &Icons, color: u32) {
+    fn ensure_panel(&mut self, color: u32) {
         let key = (self.hover, color);
         let stale = match &self.panel_art {
             Some((h, c, _)) => (*h, *c) != key,
             None => true,
         };
         if stale {
-            self.panel_art = Some((key.0, key.1, ui::render_panel(icons, key.0, key.1, self.m)));
+            self.panel_art = Some((key.0, key.1, ui::render_panel(key.0, key.1, self.m)));
         }
     }
 
@@ -644,7 +644,7 @@ impl Overlay {
     }
 
     /// Draws the frame and returns the areas that must be copied to the screen.
-    fn compose(&mut self, icons: &Icons, color: u32, selected: usize) -> Vec<Rect> {
+    fn compose(&mut self, color: u32, selected: usize) -> Vec<Rect> {
         let full = Rect {
             x: 0,
             y: 0,
@@ -741,7 +741,7 @@ impl Overlay {
                 }
 
                 if matches!(self.mode, Mode::Selected | Mode::Palette) {
-                    self.ensure_panel(icons, color);
+                    self.ensure_panel(color);
                     if let Some((_, _, art)) = &self.panel_art {
                         let (px, py) = self.panel_pos;
                         let margin = self.m.panel_margin();
@@ -893,7 +893,6 @@ pub struct App {
     pub cfg: Config,
     pub hwnd: HWND,
     pub overlay: Option<Overlay>,
-    pub icons: Icons,
     pub tray: Tray,
     pub tray_msg: u32,
     pub hotkey_ok: bool,
@@ -902,19 +901,11 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(
-        cfg: Config,
-        hwnd: HWND,
-        icons: Icons,
-        tray: Tray,
-        gp: ui::GdiPlus,
-        tray_msg: u32,
-    ) -> App {
+    pub fn new(cfg: Config, hwnd: HWND, tray: Tray, gp: ui::GdiPlus, tray_msg: u32) -> App {
         App {
             cfg,
             hwnd,
             overlay: None,
-            icons,
             tray,
             tray_msg,
             hotkey_ok: false,
@@ -1318,11 +1309,10 @@ impl App {
         let started = std::time::Instant::now();
         let color = self.cfg.color_argb();
         let selected = self.cfg.color_index();
-        let icons = &self.icons;
         let Some(overlay) = self.overlay.as_mut() else {
             return;
         };
-        let dirty = overlay.compose(icons, color, selected);
+        let dirty = overlay.compose(color, selected);
         let mut drawn = 0u64;
         unsafe {
             let mut paint = PAINTSTRUCT::default();
@@ -1453,7 +1443,6 @@ impl Drop for App {
     fn drop(&mut self) {
         // Buffers and GDI+ objects must be dropped before GDI+ is shut down.
         self.overlay = None;
-        self.icons.clear();
     }
 }
 

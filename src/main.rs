@@ -122,10 +122,6 @@ fn main() {
         log::error("GDI+ не запустился");
         return;
     };
-    let Some(icons) = ui::Icons::load() else {
-        log::error("не удалось загрузить иконки панели");
-        return;
-    };
 
     let hwnd = create_main_window();
     if hwnd.0.is_null() {
@@ -142,7 +138,7 @@ fn main() {
         log::warn("значок в трее не добавлен");
     }
 
-    app::set_app(app::App::new(cfg, hwnd, icons, tray, gp, WM_TRAY));
+    app::set_app(app::App::new(cfg, hwnd, tray, gp, WM_TRAY));
     app::with_app(|a| a.startup());
 
     if args.iter().any(|a| a == "--capture") {
