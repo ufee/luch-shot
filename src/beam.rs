@@ -77,7 +77,6 @@ impl Line {
 #[derive(Clone, Copy, Debug)]
 pub struct Beam {
     look: Look,
-    width: i32,
     sx: f32,
     sy: f32,
     ux: f32,
@@ -89,10 +88,11 @@ pub struct Beam {
     soft_k: f32,
     /// How far the soft edge spills outside the cone, at most.
     spill: f32,
-    /// The hull ends at the far sides of the selection: light only in `clip_x0..clip_x1`
-    /// and above `clip_y1`.
+    /// The hull ends at the far sides of the selection and never leaves its monitor:
+    /// light only in `clip_x0..clip_x1` and in rows `clip_y0..clip_y1`.
     clip_x0: i32,
     clip_x1: i32,
+    clip_y0: i32,
     clip_y1: i32,
 }
 
@@ -105,25 +105,28 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 }
 
 impl Beam {
-    pub fn new(sel: Rect, width: i32, height: i32, m: Metrics) -> Option<Beam> {
-        Beam::with_look(sel, width, height, m, LOOK)
+    /// `screen` is the monitor the selection is on, in overlay coordinates: the overlay
+    /// spans all monitors, but the light comes from the corner of this one.
+    pub fn new(sel: Rect, screen: Rect, m: Metrics) -> Option<Beam> {
+        Beam::with_look(sel, screen, m, LOOK)
     }
 
-    pub fn with_look(sel: Rect, width: i32, height: i32, m: Metrics, look: Look) -> Option<Beam> {
-        if sel.w < 4 || sel.h < 4 || width <= 0 || height <= 0 {
+    pub fn with_look(sel: Rect, screen: Rect, m: Metrics, look: Look) -> Option<Beam> {
+        if sel.w < 4 || sel.h < 4 || screen.w <= 0 || screen.h <= 0 {
             return None;
         }
         let cx = sel.x as f32 + sel.w as f32 / 2.0;
         let cy = sel.y as f32 + sel.h as f32 / 2.0;
+        let (left, right) = (screen.x, screen.x + screen.w);
 
-        // the far top corner, just off the screen
+        // the far top corner of the monitor, just off its edge
         let off = m.f(6.0);
-        let sx = if cx >= width as f32 / 2.0 {
-            -off
+        let sx = if cx >= left as f32 + screen.w as f32 / 2.0 {
+            left as f32 - off
         } else {
-            width as f32 + off
+            right as f32 + off
         };
-        let sy = -off;
+        let sy = screen.y as f32 - off;
 
         let (dx, dy) = (cx - sx, cy - sy);
         let reach = (dx * dx + dy * dy).sqrt();
@@ -163,13 +166,12 @@ impl Beam {
         let soft0 = m.f(look.soft0);
         let soft_k = look.soft_k;
         let (clip_x0, clip_x1) = if sx < sel.x as f32 {
-            (0, sel.x + sel.w)
+            (left, (sel.x + sel.w).min(right))
         } else {
-            (sel.x, width)
+            (sel.x.max(left), right)
         };
         Some(Beam {
             look,
-            width,
             sx,
             sy,
             ux,
@@ -181,18 +183,23 @@ impl Beam {
             spill: EDGE_OUT * (soft0 + soft_k * a_max) + 1.0,
             clip_x0,
             clip_x1,
-            clip_y1: (sel.y + sel.h).min(height),
+            clip_y0: screen.y,
+            clip_y1: (sel.y + sel.h).min(screen.y + screen.h),
         })
     }
 
-    /// Light rows: `0..rows()`.
-    pub fn rows(&self) -> i32 {
+    /// Light rows: `top()..bottom()`.
+    pub fn top(&self) -> i32 {
+        self.clip_y0
+    }
+
+    pub fn bottom(&self) -> i32 {
         self.clip_y1
     }
 
     /// Columns of row `y` the light may touch, `x0..x1`.
     pub fn span(&self, y: i32) -> Option<(i32, i32)> {
-        if y < 0 || y >= self.clip_y1 {
+        if y < self.clip_y0 || y >= self.clip_y1 {
             return None;
         }
         let yc = y as f32 + 0.5;
@@ -208,8 +215,8 @@ impl Beam {
                 return None;
             }
         }
-        let x0 = (lo.floor() as i32).max(self.clip_x0).max(0);
-        let x1 = (hi.ceil() as i32).min(self.clip_x1).min(self.width);
+        let x0 = (lo.floor() as i32).max(self.clip_x0);
+        let x1 = (hi.ceil() as i32).min(self.clip_x1);
         (x0 < x1).then_some((x0, x1))
     }
 
@@ -289,8 +296,8 @@ fn paint_beam(
     beam: &Beam,
     sel: Option<Rect>,
 ) {
-    let y0 = area.y;
-    let y1 = (area.y + area.h).min(beam.rows());
+    let y0 = area.y.max(beam.top());
+    let y1 = (area.y + area.h).min(beam.bottom());
     if y0 >= y1 {
         return;
     }
@@ -313,7 +320,7 @@ fn paint_beam(
         let mut lo = i32::MAX;
         let mut hi = i32::MIN;
         for y in [gy * GRID - GRID, gy * GRID, gy * GRID + GRID] {
-            if let Some((s0, s1)) = beam.span(y.clamp(0, beam.rows() - 1)) {
+            if let Some((s0, s1)) = beam.span(y.clamp(beam.top(), beam.bottom() - 1)) {
                 lo = lo.min(s0);
                 hi = hi.max(s1);
             }
@@ -420,9 +427,9 @@ pub fn preview(src: &std::path::Path, dst: &std::path::Path, look: Look) -> bool
         h: (h as f32 * 0.30) as i32,
     };
     let m = Metrics::new(144);
-    let beam = Beam::with_look(sel, w, h, m, look);
-    let mut out = vec![0u8; base.len()];
     let full = Rect { x: 0, y: 0, w, h };
+    let beam = Beam::with_look(sel, full, m, look);
+    let mut out = vec![0u8; base.len()];
     paint(&mut out, &base, &dim, w, full, beam.as_ref(), Some(sel));
 
     // the selection border: white at 60%
@@ -472,20 +479,56 @@ mod tests {
         }
     }
 
+    const SCREEN: Rect = Rect {
+        x: 0,
+        y: 0,
+        w: 2520,
+        h: 1680,
+    };
+
     #[test]
     fn source_is_the_far_top_corner() {
         let m = Metrics::new(144);
-        let b = Beam::new(sel(), 2520, 1680, m).unwrap();
+        let b = Beam::new(sel(), SCREEN, m).unwrap();
         assert!(b.sx > 2520.0 && b.sy < 0.0);
         let right = Rect { x: 1800, ..sel() };
-        let b = Beam::new(right.clamp(2520, 1680), 2520, 1680, m).unwrap();
+        let b = Beam::new(right.clamp(2520, 1680), SCREEN, m).unwrap();
         assert!(b.sx < 0.0);
+    }
+
+    #[test]
+    fn source_stays_on_the_selection_monitor() {
+        // two monitors side by side: 2520 px on the left, 1920 x 1080 on the right, lower
+        let m = Metrics::new(144);
+        let left = SCREEN;
+        let right = Rect {
+            x: 2520,
+            y: 300,
+            w: 1920,
+            h: 1080,
+        };
+        // a selection on the left half of the left monitor: the source is its top right
+        // corner, not the far edge of the right monitor
+        let b = Beam::new(sel(), left, m).unwrap();
+        assert!(b.sx > 2520.0 && b.sx < 2540.0);
+        assert!(b.span(700).unwrap().1 <= 2520);
+        // a selection on the right monitor: light only on it
+        let s = Rect {
+            x: 2700,
+            y: 800,
+            w: 600,
+            h: 300,
+        };
+        let b = Beam::new(s, right, m).unwrap();
+        assert!(b.sx > 4440.0 && b.sy < 300.0 && b.sy > 280.0);
+        assert!(b.span(200).is_none());
+        assert!(b.span(900).unwrap().0 >= 2700);
     }
 
     #[test]
     fn light_stays_inside_the_cone() {
         let m = Metrics::new(144);
-        let b = Beam::new(sel(), 2520, 1680, m).unwrap();
+        let b = Beam::new(sel(), SCREEN, m).unwrap();
         // along the axis, near the selection: lit
         assert!(b.light(1500.0, 600.0) > 0.3);
         // far outside the cone: dark
@@ -506,6 +549,6 @@ mod tests {
             w: 3,
             h: 50,
         };
-        assert!(Beam::new(r, 2520, 1680, m).is_none());
+        assert!(Beam::new(r, SCREEN, m).is_none());
     }
 }

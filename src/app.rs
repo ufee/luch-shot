@@ -282,6 +282,8 @@ pub struct Overlay {
     pub panel_pos: (i32, i32),
     pub palette_pos: (i32, i32),
     pub m: Metrics,
+    /// Top left corner of the virtual screen: overlay coordinates are relative to it.
+    origin: (i32, i32),
     dim_bg: Dib,
     /// What the back buffer shows now.
     shown: Shown,
@@ -324,6 +326,7 @@ impl Overlay {
             panel_pos: (0, 0),
             palette_pos: (0, 0),
             m: Metrics::new(dpi),
+            origin: (vx, vy),
             dim_bg,
             shown: Shown::default(),
             full: true,
@@ -499,6 +502,20 @@ impl Overlay {
         }
     }
 
+    /// The monitor that holds most of `r`, in overlay coordinates: the overlay spans all
+    /// monitors, but the beam, the label and the panel belong to this one.
+    fn screen_of(&self, r: Rect) -> Rect {
+        let full = Rect {
+            x: 0,
+            y: 0,
+            w: self.width,
+            h: self.height,
+        };
+        crate::winutil::monitor_rect(r, self.origin)
+            .and_then(|m| intersect_rect(m, full))
+            .unwrap_or(full)
+    }
+
     /// Draws the frame and returns the areas that must be copied to the screen.
     fn compose(&mut self, icons: &Icons, color: u32, selected: usize) -> Vec<Rect> {
         let full = Rect {
@@ -508,30 +525,30 @@ impl Overlay {
             h: self.height,
         };
 
+        let sel = self.sel.filter(|r| r.w > 0 && r.h > 0);
+        // the beam and the label stay on the selection's own monitor
+        let screen = sel.map(|s| self.screen_of(s));
+
         // size label
         let mut label_rect: Option<Rect> = None;
-        if let Some(r) = self.sel
-            && r.w > 0
-            && r.h > 0
-        {
+        if let (Some(r), Some(screen)) = (sel, screen) {
             let text = format!("{} × {}", r.w, r.h);
             self.ensure_label(&text);
             if let Some((_, art)) = &self.label_art {
-                let lx = r.x.clamp(0, (self.width - art.w).max(0));
-                let ly = (r.y - art.h - self.m.px(6.0)).clamp(0, (self.height - art.h).max(0));
                 label_rect = Some(Rect {
-                    x: lx,
-                    y: ly,
+                    x: fit(r.x, art.w, screen.x, screen.w),
+                    y: fit(r.y - art.h - self.m.px(6.0), art.h, screen.y, screen.h),
                     w: art.w,
                     h: art.h,
                 });
             }
         }
 
-        let sel = self.sel.filter(|r| r.w > 0 && r.h > 0);
         let now = Shown {
             sel,
-            beam: sel.and_then(|s| Beam::new(s, self.width, self.height, self.m)),
+            beam: sel
+                .zip(screen)
+                .and_then(|(s, screen)| Beam::new(s, screen, self.m)),
             label: label_rect,
         };
 
@@ -699,34 +716,33 @@ fn panel_action(index: usize) -> Option<Action> {
     }
 }
 
-fn panel_position(sel: Rect, screen_w: i32, screen_h: i32, m: Metrics) -> (i32, i32) {
-    let (pw, ph) = (m.panel_w(), m.panel_h());
-    let gap = m.px(6.0);
-    let px = (sel.x + sel.w - pw).clamp(0, (screen_w - pw).max(0));
-    let mut py = sel.y + sel.h + gap;
-    if py + ph > screen_h {
-        py = sel.y - ph - gap;
-    }
-    py = py.clamp(0, (screen_h - ph).max(0));
-    (px, py)
+/// Keeps `v..v + len` inside `lo..lo + span` (pinned to `lo` if it does not fit).
+fn fit(v: i32, len: i32, lo: i32, span: i32) -> i32 {
+    v.clamp(lo, (lo + span - len).max(lo))
 }
 
-fn palette_position(
-    panel: (i32, i32),
-    sel: Rect,
-    screen_w: i32,
-    screen_h: i32,
-    m: Metrics,
-) -> (i32, i32) {
+/// The panel under the selection, or above it if there is no room on its monitor `screen`.
+fn panel_position(sel: Rect, screen: Rect, m: Metrics) -> (i32, i32) {
+    let (pw, ph) = (m.panel_w(), m.panel_h());
+    let gap = m.px(6.0);
+    let px = fit(sel.x + sel.w - pw, pw, screen.x, screen.w);
+    let mut py = sel.y + sel.h + gap;
+    if py + ph > screen.y + screen.h {
+        py = sel.y - ph - gap;
+    }
+    (px, fit(py, ph, screen.y, screen.h))
+}
+
+fn palette_position(panel: (i32, i32), sel: Rect, screen: Rect, m: Metrics) -> (i32, i32) {
     let (w, h) = (m.pal_w(), m.pal_h());
 
     // centered above the color picker button
     let (bx, _, bw, _) = ui::panel_button_rect(m, 4);
     let center = panel.0 + bx + bw / 2;
-    let x = (center - w / 2).clamp(0, (screen_w - w).max(0));
+    let x = fit(center - w / 2, w, screen.x, screen.w);
 
     // the palette's bottom edge sits exactly on the selection's bottom edge
-    let y = (sel.y + sel.h - h).clamp(0, (screen_h - h).max(0));
+    let y = fit(sel.y + sel.h - h, h, screen.y, screen.h);
     (x, y)
 }
 
@@ -959,13 +975,9 @@ impl App {
                 overlay.mode = Mode::Palette;
                 overlay.swatch_hover = None;
                 if let Some(sel) = overlay.sel {
-                    overlay.palette_pos = palette_position(
-                        overlay.panel_pos,
-                        sel,
-                        overlay.width,
-                        overlay.height,
-                        overlay.m,
-                    );
+                    let screen = overlay.screen_of(sel);
+                    overlay.palette_pos =
+                        palette_position(overlay.panel_pos, sel, screen, overlay.m);
                 }
             }
             _ => {}
@@ -1105,15 +1117,10 @@ impl App {
                 Some(sel) if !sel.is_empty() => {
                     overlay.mode = Mode::Selected;
                     overlay.hover = None;
-                    overlay.panel_pos =
-                        panel_position(sel, overlay.width, overlay.height, overlay.m);
-                    overlay.palette_pos = palette_position(
-                        overlay.panel_pos,
-                        sel,
-                        overlay.width,
-                        overlay.height,
-                        overlay.m,
-                    );
+                    let screen = overlay.screen_of(sel);
+                    overlay.panel_pos = panel_position(sel, screen, overlay.m);
+                    overlay.palette_pos =
+                        palette_position(overlay.panel_pos, sel, screen, overlay.m);
                     overlay.panel_art = None;
                     overlay.mark_ui();
                     log::info(&format!("выделено {}×{}", sel.w, sel.h));
@@ -1339,5 +1346,34 @@ fn create_overlay_window(x: i32, y: i32, w: i32, h: i32) -> Result<HWND, String>
             None,
         )
         .map_err(|e| format!("CreateWindowExW: {e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_stays_on_the_selection_monitor() {
+        let m = Metrics::new(144);
+        // the right monitor is shorter than the overlay: 1920 x 1080 at (2520, 0)
+        let screen = Rect {
+            x: 2520,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        };
+        // a selection down to the monitor's bottom edge: the panel goes above it
+        let sel = Rect {
+            x: 2600,
+            y: 600,
+            w: 400,
+            h: 470,
+        };
+        let (px, py) = panel_position(sel, screen, m);
+        assert!(px >= screen.x && px + m.panel_w() <= screen.x + screen.w);
+        assert!(py + m.panel_h() <= sel.y);
+        let (ax, ay) = palette_position((px, py), sel, screen, m);
+        assert!(ax >= screen.x && ay + m.pal_h() <= screen.y + screen.h);
     }
 }
