@@ -198,5 +198,38 @@ try {
 }
 Stop-Luch
 
+# --- T11: panel above the selection, the palette under the panel ---------------------
+# A selection down to the screen's bottom edge: no room for the panel below it, so the
+# panel goes above, and the palette must hang right under the panel, inside the selection.
+try {
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $ty1 = $b.Bottom - 360; $ty2 = $b.Bottom - 2
+    Start-Luch
+    Drag $sx1 $ty1 $sx2 $ty2
+    $panelX = $sx2 - $uiPanelW
+    $panelY = $ty1 - (Px 6) - $uiPanelH
+    $swatchCx = $panelX + $uiPad + 4 * ($uiBtn + $uiGap) + [int][math]::Floor($uiSwatch / 2)
+    Click $swatchCx ($panelY + [int]($uiPanelH / 2))
+    Start-Sleep -Milliseconds 300
+    Shot (Join-Path $root "overlay-palette-above.png")
+    # the palette: centered on the swatch, its top on the selection's top
+    $palCell = Px 24; $palGap = Px 7; $palPad = Px 9
+    $palW = $palPad * 2 + $palCell * 5 + $palGap * 4
+    $palX = $swatchCx - [int][math]::Floor($palW / 2)
+    # blue: row 1, column 0
+    $cx = $palX + $palPad + [int]($palCell / 2)
+    $cy = $ty1 + $palPad + $palCell + $palGap + [int]($palCell / 2)
+    Click $cx $cy
+    $cfg = Get-Content (Join-Path $env:APPDATA "Luch\config.json") -Raw | ConvertFrom-Json
+    $results += if ($cfg.color -eq "#2F86FF") {
+        "T11 палитра под панелью: OK — клик по палитре сохранил #2F86FF"
+    } else {
+        "T11 палитра под панелью: FAIL — в конфиге $($cfg.color), палитры нет под панелью"
+    }
+} catch {
+    $results += "T11 палитра под панелью: FAIL — $_"
+}
+Stop-Luch
+
 "=== Итог ==="
 $results | ForEach-Object { $_ }

@@ -741,9 +741,24 @@ fn palette_position(panel: (i32, i32), sel: Rect, screen: Rect, m: Metrics) -> (
     let center = panel.0 + bx + bw / 2;
     let x = fit(center - w / 2, w, screen.x, screen.w);
 
-    // the palette's bottom edge sits exactly on the selection's bottom edge
-    let y = fit(sel.y + sel.h - h, h, screen.y, screen.h);
-    (x, y)
+    // next to the panel, on the selection's side: above a panel under the selection
+    // (bottom edges match), below a panel above it (top edges match); flips if it
+    // does not fit on the monitor
+    let gap = m.px(6.0);
+    let above = panel.1 - gap - h;
+    let below = panel.1 + m.panel_h() + gap;
+    let (first, second) = if panel.1 + m.panel_h() <= sel.y {
+        (below, above)
+    } else {
+        (above, below)
+    };
+    let fits = |y: i32| y >= screen.y && y + h <= screen.y + screen.h;
+    let y = if fits(first) || !fits(second) {
+        first
+    } else {
+        second
+    };
+    (x, fit(y, h, screen.y, screen.h))
 }
 
 pub struct App {
@@ -1375,5 +1390,37 @@ mod tests {
         assert!(py + m.panel_h() <= sel.y);
         let (ax, ay) = palette_position((px, py), sel, screen, m);
         assert!(ax >= screen.x && ay + m.pal_h() <= screen.y + screen.h);
+        // the palette hangs right under the panel, its top on the selection's top
+        assert_eq!(ay, sel.y);
+    }
+
+    #[test]
+    fn palette_sits_next_to_the_panel() {
+        let m = Metrics::new(96);
+        let screen = Rect {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        };
+        let gap = m.px(6.0);
+
+        // panel under the selection: the palette above the panel
+        let sel = Rect {
+            x: 400,
+            y: 200,
+            w: 600,
+            h: 400,
+        };
+        let (px, py) = panel_position(sel, screen, m);
+        let (_, ay) = palette_position((px, py), sel, screen, m);
+        assert_eq!(ay + m.pal_h(), sel.y + sel.h);
+        assert_eq!(ay + m.pal_h() + gap, py);
+
+        // full-screen selection: the panel is pinned to the top inside it, the palette below
+        let (px, py) = panel_position(screen, screen, m);
+        assert_eq!(py, screen.y);
+        let (_, ay) = palette_position((px, py), screen, screen, m);
+        assert_eq!(ay, py + m.panel_h() + gap);
     }
 }
