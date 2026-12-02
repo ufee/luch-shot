@@ -28,12 +28,13 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, GetCursorPos, GetMessageW, HCURSOR, HICON, IDC_ARROW, IDC_HAND, IDC_SIZEALL,
-    LoadCursorW, MB_ICONINFORMATION, MB_OK, MB_TOPMOST, MENU_ITEM_FLAGS, MF_CHECKED, MF_SEPARATOR,
-    MF_STRING, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW,
-    RegisterWindowMessageW, SetCursor, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, TranslateMessage, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_ERASEBKGND,
-    WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_PAINT,
-    WM_RBUTTONDOWN, WM_SETCURSOR, WM_TIMER, WNDCLASS_STYLES, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, LoadCursorW, MB_ICONINFORMATION, MB_OK,
+    MB_TOPMOST, MENU_ITEM_FLAGS, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, MessageBoxW,
+    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetCursor,
+    SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONDOWN, WM_SETCURSOR, WM_TIMER,
+    WNDCLASS_STYLES, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -48,11 +49,13 @@ const WM_APP_OPEN_FOLDER: u32 = WM_APP + 5;
 const WM_APP_TOGGLE_AUTOSTART: u32 = WM_APP + 6;
 const WM_APP_EXIT: u32 = WM_APP + 7;
 const WM_APP_MENU: u32 = WM_APP + 8;
+const WM_APP_TOGGLE_BEAM: u32 = WM_APP + 9;
 
 const MENU_CAPTURE: usize = 1001;
 const MENU_FOLDER: usize = 1002;
 const MENU_AUTOSTART: usize = 1003;
 const MENU_EXIT: usize = 1004;
+const MENU_BEAM: usize = 1005;
 
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
 static SINGLE_INSTANCE: AtomicIsize = AtomicIsize::new(0);
@@ -261,6 +264,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             app::with_app(|a| a.toggle_autostart());
             LRESULT(0)
         }
+        WM_APP_TOGGLE_BEAM => {
+            app::with_app(|a| a.toggle_beam());
+            LRESULT(0)
+        }
         WM_APP_MENU => {
             show_menu(hwnd);
             LRESULT(0)
@@ -351,8 +358,8 @@ fn point_from(lp: LPARAM) -> (i32, i32) {
     (x, y)
 }
 
-/// System cursors as raw handles: arrow, move, hand.
-static CURSORS: OnceLock<[isize; 3]> = OnceLock::new();
+/// System cursors as raw handles, in the order of `app::Cursor`.
+static CURSORS: OnceLock<[isize; 7]> = OnceLock::new();
 
 /// Sets the cursor the app picks for the point under the mouse.
 fn update_cursor(hwnd: HWND) {
@@ -363,13 +370,25 @@ fn update_cursor(hwnd: HWND) {
         let cursor = app::with_app(|a| a.cursor_at(pt.x, pt.y)).unwrap_or(app::Cursor::Arrow);
 
         let cursors = CURSORS.get_or_init(|| {
-            [IDC_ARROW, IDC_SIZEALL, IDC_HAND]
-                .map(|id| LoadCursorW(None, id).map(|c| c.0 as isize).unwrap_or(0))
+            [
+                IDC_ARROW,
+                IDC_SIZEALL,
+                IDC_HAND,
+                IDC_SIZEWE,
+                IDC_SIZENS,
+                IDC_SIZENWSE,
+                IDC_SIZENESW,
+            ]
+            .map(|id| LoadCursorW(None, id).map(|c| c.0 as isize).unwrap_or(0))
         });
         let handle = match cursor {
             app::Cursor::Arrow => cursors[0],
             app::Cursor::Move => cursors[1],
             app::Cursor::Hand => cursors[2],
+            app::Cursor::SizeWE => cursors[3],
+            app::Cursor::SizeNS => cursors[4],
+            app::Cursor::SizeNWSE => cursors[5],
+            app::Cursor::SizeNESW => cursors[6],
         };
         if handle != 0 {
             SetCursor(Some(HCURSOR(handle as *mut std::ffi::c_void)));
@@ -378,17 +397,26 @@ fn update_cursor(hwnd: HWND) {
 }
 
 fn show_menu(hwnd: HWND) {
-    let autostart = app::with_app(|a| a.cfg.autostart).unwrap_or(false);
+    let (autostart, beam) =
+        app::with_app(|a| (a.cfg.autostart, a.cfg.beam)).unwrap_or((false, true));
+    let check = |on: bool| -> MENU_ITEM_FLAGS {
+        if on {
+            MF_STRING | MF_CHECKED
+        } else {
+            MF_STRING
+        }
+    };
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         let _ = AppendMenuW(menu, MF_STRING, MENU_CAPTURE, w!("Захват области"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_FOLDER, w!("Папка сохранений"));
-        let flags: MENU_ITEM_FLAGS = if autostart {
-            MF_STRING | MF_CHECKED
-        } else {
-            MF_STRING
-        };
-        let _ = AppendMenuW(menu, flags, MENU_AUTOSTART, w!("Запускать при старте"));
+        let _ = AppendMenuW(menu, check(beam), MENU_BEAM, w!("Показывать луч"));
+        let _ = AppendMenuW(
+            menu,
+            check(autostart),
+            MENU_AUTOSTART,
+            w!("Запускать при старте"),
+        );
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, MENU_EXIT, w!("Выход"));
 
@@ -417,6 +445,9 @@ fn show_menu(hwnd: HWND) {
             }
             MENU_AUTOSTART => {
                 let _ = PostMessageW(Some(hwnd), WM_APP_TOGGLE_AUTOSTART, WPARAM(0), LPARAM(0));
+            }
+            MENU_BEAM => {
+                let _ = PostMessageW(Some(hwnd), WM_APP_TOGGLE_BEAM, WPARAM(0), LPARAM(0));
             }
             MENU_EXIT => {
                 let _ = PostMessageW(Some(hwnd), WM_APP_EXIT, WPARAM(0), LPARAM(0));

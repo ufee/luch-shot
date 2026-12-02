@@ -37,6 +37,8 @@ pub struct Config {
     pub autostart: bool,
     pub hotkey: String,
     pub copy_after_capture: bool,
+    /// Draw the beam over the selection.
+    pub beam: bool,
     pub tools: Tools,
 }
 
@@ -49,6 +51,7 @@ impl Default for Config {
             autostart: true,
             hotkey: "PrintScreen".into(),
             copy_after_capture: false,
+            beam: true,
             tools: Tools::default(),
         }
     }
