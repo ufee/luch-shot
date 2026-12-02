@@ -1,14 +1,18 @@
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
+use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
-    DeleteDC, DeleteObject, GetDC, HBITMAP, HDC, HGDIOBJ, ReleaseDC, SelectObject,
+    DeleteDC, DeleteObject, GetDC, GetMonitorInfoW, HBITMAP, HDC, HGDIOBJ,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, ReleaseDC, SelectObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 use windows::core::PCWSTR;
+
+use crate::capture::Rect;
 
 /// Null-terminated UTF-16 string for Win32.
 pub fn wide(s: &str) -> Vec<u16> {
@@ -28,6 +32,35 @@ pub fn screen_bounds() -> (i32, i32, i32, i32) {
             GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1),
             GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1),
         )
+    }
+}
+
+/// Bounds of the monitor that holds most of `r` (the nearest one if none does).
+/// `r` and the result are relative to `origin`, the virtual screen's top left corner.
+pub fn monitor_rect(r: Rect, origin: (i32, i32)) -> Option<Rect> {
+    let (ox, oy) = origin;
+    let probe = RECT {
+        left: r.x + ox,
+        top: r.y + oy,
+        right: r.x + r.w.max(1) + ox,
+        bottom: r.y + r.h.max(1) + oy,
+    };
+    unsafe {
+        let mon = MonitorFromRect(&probe, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(mon, &mut info).as_bool() {
+            return None;
+        }
+        let m = info.rcMonitor;
+        Some(Rect {
+            x: m.left - ox,
+            y: m.top - oy,
+            w: m.right - m.left,
+            h: m.bottom - m.top,
+        })
     }
 }
 
