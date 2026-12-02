@@ -22,7 +22,7 @@ main.rs ── message loop, hidden main window, tray menu, single instance
 | `main.rs` | Arguments, DPI awareness, the single-instance mutex, the hidden main window, the tray menu, the message loop |
 | `app.rs` | The app state: hotkey registration and retry, the overlay window, selection, beam, panel and palette hit testing, copy, save, cancel |
 | `beam.rs` | The beam geometry, painting the dimmed screen, the beam and the bright selection into the back buffer, `--beam-preview` |
-| `ui.rs` | GDI+ drawing: the panel, the palette, the size label, the icon atlas |
+| `ui.rs` | GDI+ drawing: the panel, the palette, the size label, the vector panel icons |
 | `capture.rs` | One GDI snapshot of the whole virtual screen |
 | `clipboard.rs` | Puts the image on the clipboard as `CF_DIB` and as the registered `PNG` format, with retries |
 | `storage.rs` | PNG encoding, file names, the Downloads folder |
@@ -32,7 +32,7 @@ main.rs ── message loop, hidden main window, tray menu, single instance
 | `log.rs` | Append-only log with one rotation at 1 MB |
 | `winutil.rs` | DIB sections, virtual screen bounds, UTF-16 strings |
 
-`assets/` holds what is compiled into the exe: the tray icon (`luch-32.png`) and the panel icon atlas (`icons.png`, made by `scripts/gen_icons.py`).
+`assets/` holds what is compiled into the exe: the tray icon (`luch-32.png`). The panel icons are vector paths in `ui.rs`, drawn at the screen's scale on a 16 px grid, so their lines stay on whole pixels at any DPI.
 
 ## Capture flow
 

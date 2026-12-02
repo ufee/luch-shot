@@ -36,7 +36,7 @@ target\debug\luch.exe --beam-preview shot.png beam.png   # нарисовать 
 
 ## Ассеты
 
-`scripts/gen_icons.py` рисует иконки панели в `assets/icons.png` через headless Edge; `scripts/logo_final.py` рисует знак в `brand/` и значки трея в `assets/luch-*.png`. Обоим нужен Python 3 с Pillow, запускаются из любой папки.
+`scripts/logo_final.py` рисует знак в `brand/` и значки трея в `assets/luch-*.png`. Ему нужен Python 3 с Pillow, запускается из любой папки. Иконки панели — код (`draw_icon` в `ui.rs`); `luch.exe --preview` показывает их в 100%, 150% и 200%.
 
 ## Соглашения
 
