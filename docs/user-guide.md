@@ -11,7 +11,7 @@ Luch lives in the tray. It has no window of its own: everything happens in the o
 3. Release the button. The beam lights the selection and the panel appears under its bottom-right corner (above it, if there is no room below).
 4. **Enter** or **Copy** puts the area on the clipboard. **Ctrl S** or **Save** writes a PNG to Downloads and shows its name in a tray notification. The overlay closes either way.
 
-**Esc**, a right click or **Close** cancels; the clipboard does not change. A selection smaller than 4 × 4 pixels counts as a cancel. Dragging inside the selection moves it; a click outside the selection and the panel starts a new one. The cursor is a hand over buttons, a move cursor inside the selection and an arrow elsewhere.
+**Esc**, a right click or **Close** cancels; the clipboard does not change. A selection smaller than 4 × 4 pixels counts as a cancel. Dragging inside the selection moves it; dragging an edge or a corner resizes it, and an edge pulled past the opposite one flips the selection. A click outside the selection and the panel starts a new one. The cursor is a hand over buttons, a resize arrow on the selection edges, a move cursor inside the selection and an arrow elsewhere.
 
 The clipboard gets the image twice: as a bitmap for older apps and as PNG for those that understand it.
 
@@ -31,6 +31,7 @@ A left click on the icon starts a capture. The right-click menu:
 
 - **Capture area**
 - **Save folder**: opens the folder where PNG files go
+- **Show beam**: the beam over the selection, on by default; applies from the next capture
 - **Start with Windows**: on by default after the first run
 - **Exit**
 

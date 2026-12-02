@@ -64,6 +64,8 @@ pub enum Mode {
     Selecting,
     /// Dragging the selection by its inside.
     Moving,
+    /// Dragging an edge or a corner of the selection.
+    Resizing,
     Selected,
     Palette,
 }
@@ -74,10 +76,74 @@ pub enum Cursor {
     Arrow,
     Move,
     Hand,
+    /// Left or right edge.
+    SizeWE,
+    /// Top or bottom edge.
+    SizeNS,
+    /// Top left or bottom right corner.
+    SizeNWSE,
+    /// Top right or bottom left corner.
+    SizeNESW,
 }
 
 fn contains(r: Rect, x: i32, y: i32) -> bool {
     x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h
+}
+
+/// Selection edges that follow the mouse while resizing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Edges {
+    pub left: bool,
+    pub top: bool,
+    pub right: bool,
+    pub bottom: bool,
+}
+
+impl Edges {
+    fn cursor(self) -> Cursor {
+        match (self.left, self.top, self.right, self.bottom) {
+            (true, true, _, _) | (_, _, true, true) => Cursor::SizeNWSE,
+            (_, true, true, _) | (true, _, _, true) => Cursor::SizeNESW,
+            (true, _, _, _) | (_, _, true, _) => Cursor::SizeWE,
+            _ => Cursor::SizeNS,
+        }
+    }
+}
+
+/// The edges a press at `(x, y)` grabs: within `grip` of an edge on either side,
+/// corners first. Inside a small selection the grip shrinks so its middle still moves it.
+fn edges_at(sel: Rect, x: i32, y: i32, grip: i32) -> Option<Edges> {
+    if sel.w <= 0 || sel.h <= 0 || !contains(grow(sel, grip), x, y) {
+        return None;
+    }
+    let (gx, gy) = (grip.min(sel.w / 4), grip.min(sel.h / 4));
+    let edges = Edges {
+        left: x < sel.x + gx,
+        top: y < sel.y + gy,
+        right: x >= sel.x + sel.w - gx,
+        bottom: y >= sel.y + sel.h - gy,
+    };
+    (edges != Edges::default()).then_some(edges)
+}
+
+/// `from` with the grabbed `edges` shifted by `(dx, dy)` and kept inside `w × h`;
+/// an edge dragged past the opposite one flips the selection.
+fn resized(from: Rect, edges: Edges, dx: i32, dy: i32, w: i32, h: i32) -> Rect {
+    let (mut x0, mut y0) = (from.x, from.y);
+    let (mut x1, mut y1) = (from.x + from.w, from.y + from.h);
+    if edges.left {
+        x0 = (x0 + dx).clamp(0, w);
+    }
+    if edges.right {
+        x1 = (x1 + dx).clamp(0, w);
+    }
+    if edges.top {
+        y0 = (y0 + dy).clamp(0, h);
+    }
+    if edges.bottom {
+        y1 = (y1 + dy).clamp(0, h);
+    }
+    Rect::from_points(x0, y0, x1, y1)
 }
 
 /// What the screen shows: the selection, its beam and its size label.
@@ -282,6 +348,11 @@ pub struct Overlay {
     pub panel_pos: (i32, i32),
     pub palette_pos: (i32, i32),
     pub m: Metrics,
+    /// Draw the beam (the `beam` config key).
+    beam_on: bool,
+    /// Edges being dragged and the selection before the drag (`Mode::Resizing`).
+    edges: Edges,
+    resize_from: Rect,
     /// Top left corner of the virtual screen: overlay coordinates are relative to it.
     origin: (i32, i32),
     dim_bg: Dib,
@@ -298,7 +369,7 @@ pub struct Overlay {
 }
 
 impl Overlay {
-    fn open(started: std::time::Instant) -> Result<Overlay, String> {
+    fn open(started: std::time::Instant, beam_on: bool) -> Result<Overlay, String> {
         let base = capture::grab()?;
         let (width, height) = (base.w, base.h);
         let grab_ms = ms_since(started);
@@ -326,6 +397,9 @@ impl Overlay {
             panel_pos: (0, 0),
             palette_pos: (0, 0),
             m: Metrics::new(dpi),
+            beam_on,
+            edges: Edges::default(),
+            resize_from: Rect::default(),
             origin: (vx, vy),
             dim_bg,
             shown: Shown::default(),
@@ -411,6 +485,59 @@ impl Overlay {
             self.sel = Some(r);
             self.invalidate();
         }
+    }
+
+    /// How far from an edge, on either side, a press still grabs it.
+    fn grip(&self) -> i32 {
+        self.m.px(6.0)
+    }
+
+    /// The edges of the finished selection under the point, if any.
+    fn edges_at(&self, x: i32, y: i32) -> Option<Edges> {
+        edges_at(self.sel?, x, y, self.grip())
+    }
+
+    /// Starts dragging the `edges` of the selection from the point `(x, y)`.
+    fn begin_resize(&mut self, x: i32, y: i32, sel: Rect, edges: Edges) {
+        self.mark_ui();
+        self.mode = Mode::Resizing;
+        self.anchor = (x, y);
+        self.edges = edges;
+        self.resize_from = sel;
+        self.hover = None;
+        self.swatch_hover = None;
+        unsafe {
+            SetCapture(self.hwnd);
+        }
+    }
+
+    fn update_resize(&mut self, x: i32, y: i32) {
+        let r = resized(
+            self.resize_from,
+            self.edges,
+            x - self.anchor.0,
+            y - self.anchor.1,
+            self.width,
+            self.height,
+        );
+        if self.sel != Some(r) {
+            self.sel = Some(r);
+            self.invalidate();
+        }
+    }
+
+    /// A press on an edge resizes the selection, inside it moves it.
+    /// Returns false if the point is off the selection.
+    fn grab_selection(&mut self, x: i32, y: i32) -> bool {
+        let Some(sel) = self.sel else { return false };
+        if let Some(edges) = self.edges_at(x, y) {
+            self.begin_resize(x, y, sel, edges);
+        } else if contains(sel, x, y) {
+            self.begin_move(x, y, sel);
+        } else {
+            return false;
+        }
+        true
     }
 
     fn hit_panel(&self, x: i32, y: i32) -> Option<usize> {
@@ -548,6 +675,7 @@ impl Overlay {
             sel,
             beam: sel
                 .zip(screen)
+                .filter(|_| self.beam_on)
                 .and_then(|(s, screen)| Beam::new(s, screen, self.m)),
             label: label_rect,
         };
@@ -848,7 +976,7 @@ impl App {
         if self.overlay.is_some() {
             return;
         }
-        match Overlay::open(std::time::Instant::now()) {
+        match Overlay::open(std::time::Instant::now(), self.cfg.beam) {
             Ok(overlay) => {
                 let hwnd = overlay.hwnd;
                 self.overlay = Some(overlay);
@@ -1000,14 +1128,15 @@ impl App {
         overlay.mark_ui();
     }
 
-    /// A hand over active buttons and swatches, a move cursor inside the selection,
-    /// an arrow everywhere else.
+    /// A hand over active buttons and swatches, resize arrows on the selection edges,
+    /// a move cursor inside the selection, an arrow everywhere else.
     pub fn cursor_at(&self, x: i32, y: i32) -> Cursor {
         let Some(overlay) = self.overlay.as_ref() else {
             return Cursor::Arrow;
         };
         match overlay.mode {
             Mode::Moving => Cursor::Move,
+            Mode::Resizing => overlay.edges.cursor(),
             Mode::Selected | Mode::Palette => {
                 if overlay.hit_palette(x, y).is_some() {
                     return Cursor::Hand;
@@ -1022,6 +1151,9 @@ impl App {
                 }
                 if overlay.on_ui(x, y) {
                     return Cursor::Arrow;
+                }
+                if let Some(edges) = overlay.edges_at(x, y) {
+                    return edges.cursor();
                 }
                 match overlay.sel {
                     Some(sel) if contains(sel, x, y) => Cursor::Move,
@@ -1039,6 +1171,7 @@ impl App {
         match overlay.mode {
             Mode::Selecting => overlay.update_select(x, y),
             Mode::Moving => overlay.update_move(x, y),
+            Mode::Resizing => overlay.update_resize(x, y),
             Mode::Selected => {
                 let hover = overlay.hit_panel(x, y);
                 if hover != overlay.hover {
@@ -1079,16 +1212,11 @@ impl App {
                     }
                 } else {
                     // a click outside the palette closes it; no selection starts,
-                    // but a press inside the selection starts moving it
+                    // but a press on the selection moves or resizes it
                     overlay.swatch_hover = None;
-                    match overlay.sel {
-                        Some(sel) if !overlay.on_ui(x, y) && contains(sel, x, y) => {
-                            overlay.begin_move(x, y, sel)
-                        }
-                        _ => {
-                            overlay.mode = Mode::Selected;
-                            overlay.mark_ui();
-                        }
+                    if overlay.on_ui(x, y) || !overlay.grab_selection(x, y) {
+                        overlay.mode = Mode::Selected;
+                        overlay.mark_ui();
                     }
                     None
                 }
@@ -1097,9 +1225,8 @@ impl App {
                     Some(a) => Some(a),
                     None if overlay.on_ui(x, y) => None,
                     None => {
-                        match overlay.sel {
-                            Some(sel) if contains(sel, x, y) => overlay.begin_move(x, y, sel),
-                            _ => overlay.begin_select(x, y),
+                        if !overlay.grab_selection(x, y) {
+                            overlay.begin_select(x, y);
                         }
                         None
                     }
@@ -1123,10 +1250,18 @@ impl App {
     pub fn on_lbutton_up(&mut self, _x: i32, _y: i32) {
         let mut cancel = false;
         if let Some(overlay) = self.overlay.as_mut()
-            && matches!(overlay.mode, Mode::Selecting | Mode::Moving)
+            && matches!(
+                overlay.mode,
+                Mode::Selecting | Mode::Moving | Mode::Resizing
+            )
         {
             unsafe {
                 let _ = ReleaseCapture();
+            }
+            // a resize that squeezes the selection below the minimum is undone, not a cancel
+            if overlay.mode == Mode::Resizing && overlay.sel.is_none_or(|s| s.is_empty()) {
+                overlay.sel = Some(overlay.resize_from);
+                overlay.invalidate();
             }
             match overlay.sel {
                 Some(sel) if !sel.is_empty() => {
@@ -1224,7 +1359,10 @@ impl App {
         }
         let perf = &mut overlay.perf;
         perf.paint_ms.push(ms_since(started));
-        if matches!(overlay.mode, Mode::Selecting | Mode::Moving) {
+        if matches!(
+            overlay.mode,
+            Mode::Selecting | Mode::Moving | Mode::Resizing
+        ) {
             let now = std::time::Instant::now();
             if let Some(last) = perf.last_drag_paint {
                 perf.drag_gap_ms.push((now - last).as_secs_f32() * 1000.0);
@@ -1286,6 +1424,19 @@ impl App {
                 tray::balloon(self.hwnd, "Luch", &format!("Автозапуск: {e}"), true);
             }
         }
+    }
+
+    /// Turns the beam on or off; applies from the next capture.
+    pub fn toggle_beam(&mut self) {
+        self.cfg.beam = !self.cfg.beam;
+        if let Err(e) = self.cfg.save() {
+            log::warn(&format!("конфиг: {e}"));
+        }
+        log::info(if self.cfg.beam {
+            "луч включён"
+        } else {
+            "луч выключен"
+        });
     }
 
     pub fn shutdown(&mut self) {
@@ -1367,6 +1518,103 @@ fn create_overlay_window(x: i32, y: i32, w: i32, h: i32) -> Result<HWND, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SEL: Rect = Rect {
+        x: 100,
+        y: 100,
+        w: 200,
+        h: 100,
+    };
+
+    #[test]
+    fn edges_and_corners_are_grabbed_on_both_sides() {
+        let e = |x, y| edges_at(SEL, x, y, 6);
+        // inside and far outside: no edge
+        assert_eq!(e(200, 150), None);
+        assert_eq!(e(90, 150), None);
+        // left edge just outside and just inside
+        let left = Some(Edges {
+            left: true,
+            ..Edges::default()
+        });
+        assert_eq!(e(95, 150), left);
+        assert_eq!(e(105, 150), left);
+        // bottom right corner
+        let corner = Edges {
+            right: true,
+            bottom: true,
+            ..Edges::default()
+        };
+        assert_eq!(e(302, 203), Some(corner));
+        assert_eq!(corner.cursor(), Cursor::SizeNWSE);
+        assert_eq!(e(298, 100).map(Edges::cursor), Some(Cursor::SizeNESW));
+        assert_eq!(e(200, 99).map(Edges::cursor), Some(Cursor::SizeNS));
+    }
+
+    #[test]
+    fn small_selection_keeps_its_middle_for_moving() {
+        let sel = Rect {
+            x: 10,
+            y: 10,
+            w: 12,
+            h: 12,
+        };
+        assert_eq!(edges_at(sel, 16, 16, 6), None);
+        assert!(edges_at(sel, 10, 16, 6).is_some());
+        assert!(edges_at(sel, 21, 16, 6).is_some());
+    }
+
+    #[test]
+    fn resize_moves_only_the_grabbed_edges() {
+        let right = Edges {
+            right: true,
+            ..Edges::default()
+        };
+        assert_eq!(
+            resized(SEL, right, 50, 30, 1000, 1000),
+            Rect { w: 250, ..SEL }
+        );
+        let top_left = Edges {
+            left: true,
+            top: true,
+            ..Edges::default()
+        };
+        assert_eq!(
+            resized(SEL, top_left, -20, 10, 1000, 1000),
+            Rect {
+                x: 80,
+                y: 110,
+                w: 220,
+                h: 90
+            }
+        );
+    }
+
+    #[test]
+    fn resize_flips_past_the_opposite_edge_and_stays_on_screen() {
+        let left = Edges {
+            left: true,
+            ..Edges::default()
+        };
+        // the left edge dragged 50 px past the right one
+        assert_eq!(
+            resized(SEL, left, 250, 0, 1000, 1000),
+            Rect {
+                x: 300,
+                y: 100,
+                w: 50,
+                h: 100
+            }
+        );
+        let bottom = Edges {
+            bottom: true,
+            ..Edges::default()
+        };
+        assert_eq!(
+            resized(SEL, bottom, 0, 5000, 1000, 600),
+            Rect { h: 500, ..SEL }
+        );
+    }
 
     #[test]
     fn panel_stays_on_the_selection_monitor() {
