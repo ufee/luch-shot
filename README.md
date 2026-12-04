@@ -8,7 +8,7 @@ The selection looks lit by a beam: a narrow cone of light comes from the nearest
 
 ![Luch: a selected area under the beam, the action panel below it](docs/screenshot.png)
 
-> **Status:** Windows 10 and 11, x64. Drawing tools (arrow, pen, rectangle, text) are visible in the panel but not active yet.
+> **Status:** Windows 10 and 11, x64. The arrow works; the pen, the rectangle and the text are visible in the panel but not active yet.
 
 ## Install
 
