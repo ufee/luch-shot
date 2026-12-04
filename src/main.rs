@@ -7,6 +7,7 @@ mod beam;
 mod capture;
 mod clipboard;
 mod config;
+mod draw;
 mod log;
 mod storage;
 mod tray;
@@ -27,14 +28,14 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, HCURSOR, HICON, IDC_ARROW, IDC_HAND, IDC_SIZEALL,
-    IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, LoadCursorW, MB_ICONINFORMATION, MB_OK,
-    MB_TOPMOST, MENU_ITEM_FLAGS, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, MessageBoxW,
-    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetCursor,
-    SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
-    WM_DESTROY, WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONDOWN, WM_SETCURSOR, WM_TIMER,
-    WNDCLASS_STYLES, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    DispatchMessageW, GetCursorPos, GetMessageW, HCURSOR, HICON, IDC_ARROW, IDC_CROSS, IDC_HAND,
+    IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, LoadCursorW,
+    MB_ICONINFORMATION, MB_OK, MB_TOPMOST, MENU_ITEM_FLAGS, MF_CHECKED, MF_SEPARATOR, MF_STRING,
+    MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+    SetCursor, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    TranslateMessage, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_HOTKEY, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONDOWN, WM_SETCURSOR,
+    WM_TIMER, WNDCLASS_STYLES, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -355,7 +356,7 @@ fn point_from(lp: LPARAM) -> (i32, i32) {
 }
 
 /// System cursors as raw handles, in the order of `app::Cursor`.
-static CURSORS: OnceLock<[isize; 7]> = OnceLock::new();
+static CURSORS: OnceLock<[isize; 8]> = OnceLock::new();
 
 /// Sets the cursor the app picks for the point under the mouse.
 fn update_cursor(hwnd: HWND) {
@@ -374,6 +375,7 @@ fn update_cursor(hwnd: HWND) {
                 IDC_SIZENS,
                 IDC_SIZENWSE,
                 IDC_SIZENESW,
+                IDC_CROSS,
             ]
             .map(|id| LoadCursorW(None, id).map(|c| c.0 as isize).unwrap_or(0))
         });
@@ -385,6 +387,7 @@ fn update_cursor(hwnd: HWND) {
             app::Cursor::SizeNS => cursors[4],
             app::Cursor::SizeNWSE => cursors[5],
             app::Cursor::SizeNESW => cursors[6],
+            app::Cursor::Cross => cursors[7],
         };
         if handle != 0 {
             SetCursor(Some(HCURSOR(handle as *mut std::ffi::c_void)));

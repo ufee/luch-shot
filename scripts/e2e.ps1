@@ -115,6 +115,26 @@ function Clipboard-ImageSize {
     (& powershell.exe -NoProfile -STA -Command $cmd) | Out-String
 }
 
+# RRGGBB of a pixel of the clipboard image
+function Clipboard-Pixel {
+    param([int]$x, [int]$y)
+    $cmd = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; " +
+        "`$i=[System.Windows.Forms.Clipboard]::GetImage(); " +
+        "if (`$i) { `$c=([System.Drawing.Bitmap]`$i).GetPixel($x, $y); '{0:X2}{1:X2}{2:X2}' -f `$c.R, `$c.G, `$c.B } else { 'none' }"
+    ((& powershell.exe -NoProfile -STA -Command $cmd) | Out-String).Trim()
+}
+
+function Press-Ctrl {
+    param([byte]$vk)
+    [LuchInput]::keybd_event(0x11, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [LuchInput]::keybd_event($vk, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [LuchInput]::keybd_event($vk, 0, 2, [IntPtr]::Zero)
+    [LuchInput]::keybd_event(0x11, 0, 2, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 400
+}
+
 $sx1 = 420; $sy1 = 320; $sx2 = 960; $sy2 = 680
 $results = @()
 
@@ -251,6 +271,48 @@ try {
     }
 } catch {
     $results += "T12 ресайз: FAIL — $_"
+}
+Stop-Luch
+
+# --- T14: arrow -> clipboard, Ctrl+Z takes it back -------------------------------------
+# The arrow from (60, 60) to (300, 200) inside the selection: the middle of its shaft
+# must have the chosen color in the copied picture, and must not after Ctrl+Z.
+function Draw-Arrow {
+    Drag $sx1 $sy1 $sx2 $sy2
+    $panelX = $sx2 - $uiPanelW
+    $panelY = $sy2 + (Px 6)
+    Click ($panelX + $uiPad + [int]($uiBtn / 2)) ($panelY + [int]($uiPanelH / 2))
+    Drag ($sx1 + 60) ($sy1 + 60) ($sx1 + 300) ($sy1 + 200)
+}
+try {
+    $cfg = Get-Content (Join-Path $env:APPDATA "Luch\config.json") -Raw | ConvertFrom-Json
+    $want = $cfg.color.TrimStart("#").ToUpper()
+    Start-Luch
+    Draw-Arrow
+    Shot (Join-Path $root "overlay-arrow.png")
+    Press 0x0D
+    Start-Sleep -Milliseconds 500
+    $px = Clipboard-Pixel 180 130
+    $results += if ($px -eq $want) {
+        "T14 стрелка: OK — в буфере стрелка цвета #$px"
+    } else {
+        "T14 стрелка: FAIL — в середине стрелки #$px, ждали #$want"
+    }
+    Stop-Luch
+
+    Start-Luch
+    Draw-Arrow
+    Press-Ctrl 0x5A
+    Press 0x0D
+    Start-Sleep -Milliseconds 500
+    $px = Clipboard-Pixel 180 130
+    $results += if ($px -ne $want -and $px -ne "none") {
+        "T14 Ctrl+Z: OK — стрелки в буфере нет"
+    } else {
+        "T14 Ctrl+Z: FAIL — пиксель #$px"
+    }
+} catch {
+    $results += "T14 стрелка: FAIL — $_"
 }
 Stop-Luch
 

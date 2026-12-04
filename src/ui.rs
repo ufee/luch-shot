@@ -125,6 +125,8 @@ impl Metrics {
 
 pub const BG: u32 = 0xFF15_161E;
 pub const HOVER: u32 = 0x1AFF_FFFF;
+/// The selected drawing tool: a bit brighter than hover.
+pub const ACTIVE: u32 = 0x2EFF_FFFF;
 pub const BORDER: u32 = 0x99FF_FFFF;
 
 /// Rectangle of a panel button within the panel (x, y, w, h).
@@ -296,6 +298,46 @@ impl Canvas {
             }
             add_rect(path, x, y, w, h);
             self.stroke_path(path, argb, width);
+            let _ = GdipDeletePath(path);
+        }
+    }
+
+    /// A straight line with round caps.
+    #[allow(clippy::too_many_arguments)]
+    pub fn line(&self, x0: f32, y0: f32, x1: f32, y1: f32, argb: u32, width: f32) {
+        unsafe {
+            let mut path: *mut GpPath = null_mut();
+            if GdipCreatePath(FillModeAlternate, &mut path).0 != 0 {
+                return;
+            }
+            let _ = GdipAddPathLine(path, x0, y0, x1, y1);
+            self.stroke_icon(path, argb, width);
+            let _ = GdipDeletePath(path);
+        }
+    }
+
+    /// A filled polygon; its corners are rounded by an outline `round` px wide.
+    pub fn fill_polygon(&self, pts: &[(f32, f32)], argb: u32, round: f32) {
+        if pts.len() < 3 {
+            return;
+        }
+        unsafe {
+            let mut path: *mut GpPath = null_mut();
+            if GdipCreatePath(FillModeAlternate, &mut path).0 != 0 {
+                return;
+            }
+            for pair in pts.windows(2) {
+                let _ = GdipAddPathLine(path, pair[0].0, pair[0].1, pair[1].0, pair[1].1);
+            }
+            let _ = GdipClosePathFigure(path);
+            let mut brush: *mut GpSolidFill = null_mut();
+            if GdipCreateSolidFill(argb, &mut brush).0 == 0 {
+                let _ = GdipFillPath(self.g, brush as *mut GpBrush, path);
+                let _ = GdipDeleteBrush(brush as *mut GpBrush);
+            }
+            if round > 0.0 {
+                self.stroke_icon(path, argb, round);
+            }
             let _ = GdipDeletePath(path);
         }
     }
@@ -542,7 +584,8 @@ fn draw_icon(g: &Canvas, button: usize, x: i32, y: i32, m: Metrics) {
     g.stroke_icon(p.path, ICON_COLOR, width);
 }
 
-pub fn render_panel(hover: Option<usize>, color: u32, m: Metrics) -> Art {
+/// `active` is the button of the selected drawing tool: it stays highlighted.
+pub fn render_panel(hover: Option<usize>, active: Option<usize>, color: u32, m: Metrics) -> Art {
     let margin = m.panel_margin();
     let (pw, ph) = (m.panel_w(), m.panel_h());
     let art = Art::new(pw + margin * 2, ph + margin * 2);
@@ -569,7 +612,9 @@ pub fn render_panel(hover: Option<usize>, color: u32, m: Metrics) -> Art {
                 m.f(1.5),
             );
         } else {
-            if hover == Some(i) {
+            if active == Some(i) {
+                g.fill_round(x, y, bw as f32, bh as f32, m.btn_radius(), ACTIVE);
+            } else if hover == Some(i) {
                 g.fill_round(x, y, bw as f32, bh as f32, m.btn_radius(), HOVER);
             }
             let inset = (m.btn() - m.icon()) / 2;
@@ -797,12 +842,12 @@ pub fn preview(path: &std::path::Path) -> bool {
         None => return false,
     };
     let m = Metrics::new(96);
-    let panel = render_panel(Some(7), color_argb("#E11D1D"), m);
+    let panel = render_panel(Some(7), Some(0), color_argb("#E11D1D"), m);
     let palette = render_palette(1, Some(3), m);
     let label = render_label("660 × 372", m);
 
     let w = 1000i32;
-    let h = 420i32;
+    let h = 620i32;
     let mut out = vec![0u8; (w * h * 4) as usize];
     for px in out.chunks_mut(4) {
         px[0] = 0x2A;
@@ -843,15 +888,34 @@ pub fn preview(path: &std::path::Path) -> bool {
     blit(&palette, 460, 40);
     // HiDPI: the icons must stay on whole pixels at fractional scales too
     blit(
-        &render_panel(None, color_argb("#E11D1D"), Metrics::new(144)),
+        &render_panel(None, Some(0), color_argb("#E11D1D"), Metrics::new(144)),
         40,
         190,
     );
     blit(
-        &render_panel(None, color_argb("#E11D1D"), Metrics::new(192)),
+        &render_panel(None, None, color_argb("#E11D1D"), Metrics::new(192)),
         40,
         270,
     );
+
+    // arrows: directions, a short one, a HiDPI one
+    let arrows = Art::new(500, 200);
+    if let Some(g) = arrows.graphics() {
+        let red = color_argb("#E11D1D");
+        let shapes = [
+            ((20.0, 20.0), (180.0, 100.0), red, 100),
+            ((240.0, 160.0), (240.0, 30.0), color_argb("#FFE000"), 100),
+            ((300.0, 40.0), (318.0, 52.0), red, 100),
+            ((480.0, 180.0), (340.0, 60.0), color_argb("#2F86FF"), 150),
+            ((30.0, 180.0), (200.0, 170.0), color_argb("#FFFFFF"), 200),
+        ];
+        for (from, to, color, dpi) in shapes {
+            let config = crate::config::Tools::default().arrow_width;
+            let width = Metrics::new(dpi * 96 / 100).f(crate::draw::stroke_width(config));
+            crate::draw::Shape::arrow(from, to, color, width).paint(&g, 0.0, 0.0);
+        }
+    }
+    blit(&arrows, 40, 400);
 
     let img = image::RgbaImage::from_raw(w as u32, h as u32, out).unwrap();
     image::save_buffer(

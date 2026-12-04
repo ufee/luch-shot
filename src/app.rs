@@ -19,7 +19,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::beam::{self, Beam};
 use crate::capture::{self, Frame, Rect};
-use crate::config::Config;
+use crate::config::{Config, Tools};
+use crate::draw::{self, Shape, Tool};
 use crate::log;
 use crate::storage;
 use crate::tray::{self, Tray};
@@ -66,6 +67,8 @@ pub enum Mode {
     Moving,
     /// Dragging an edge or a corner of the selection.
     Resizing,
+    /// Dragging a shape of the active tool inside the selection.
+    Drawing,
     Selected,
     Palette,
 }
@@ -84,6 +87,8 @@ pub enum Cursor {
     SizeNWSE,
     /// Top right or bottom left corner.
     SizeNESW,
+    /// Drawing with a tool.
+    Cross,
 }
 
 fn contains(r: Rect, x: i32, y: i32) -> bool {
@@ -363,7 +368,13 @@ pub struct Overlay {
     /// Extra areas to repaint on the next frame (panel, palette).
     marks: Vec<Rect>,
     perf: Perf,
-    panel_art: Option<(Option<usize>, u32, Art)>,
+    /// The drawing tool selected on the panel.
+    tool: Option<Tool>,
+    /// Finished shapes, oldest first; "undo" takes the last one.
+    shapes: Vec<Shape>,
+    /// The shape being dragged (`Mode::Drawing`).
+    draft: Option<Shape>,
+    panel_art: Option<(Option<usize>, Option<usize>, u32, Art)>,
     palette_art: Option<(usize, Art)>,
     label_art: Option<(String, Art)>,
 }
@@ -406,6 +417,9 @@ impl Overlay {
             full: true,
             marks: Vec::new(),
             perf: Perf::new(started, grab_ms),
+            tool: None,
+            shapes: Vec::new(),
+            draft: None,
             panel_art: None,
             palette_art: None,
             label_art: None,
@@ -442,6 +456,10 @@ impl Overlay {
     fn begin_select(&mut self, x: i32, y: i32) {
         if matches!(self.mode, Mode::Selected | Mode::Palette) {
             self.mark_ui();
+        }
+        // a new selection starts a new picture
+        for shape in self.shapes.drain(..) {
+            self.marks.push(shape.bounds());
         }
         self.mode = Mode::Selecting;
         self.anchor = (x, y);
@@ -526,6 +544,82 @@ impl Overlay {
         }
     }
 
+    /// Starts a shape of the active tool at `(x, y)`, on the pixel's center.
+    fn begin_draw(&mut self, x: i32, y: i32, tool: Tool, color: u32, tools: &Tools) {
+        if self.hover.take().is_some() {
+            self.mark_ui();
+        }
+        let p = (x as f32 + 0.5, y as f32 + 0.5);
+        self.draft = Some(match tool {
+            Tool::Arrow => {
+                Shape::arrow(p, p, color, self.m.f(draw::stroke_width(tools.arrow_width)))
+            }
+        });
+        self.mode = Mode::Drawing;
+        unsafe {
+            SetCapture(self.hwnd);
+        }
+    }
+
+    fn update_draw(&mut self, x: i32, y: i32) {
+        let Some(shape) = self.draft.as_mut() else {
+            return;
+        };
+        let before = shape.bounds();
+        shape.drag_to((x as f32 + 0.5, y as f32 + 0.5));
+        let after = shape.bounds();
+        self.marks.extend([before, after]);
+        self.invalidate();
+    }
+
+    /// Keeps the dragged shape, unless it was only a click.
+    fn end_draw(&mut self) {
+        if let Some(shape) = self.draft.take() {
+            self.marks.push(shape.bounds());
+            if shape.is_visible() {
+                self.shapes.push(shape);
+            }
+        }
+        self.mode = Mode::Selected;
+        self.invalidate();
+    }
+
+    /// Removes the last shape. Returns false if there was none.
+    fn undo(&mut self) -> bool {
+        let Some(shape) = self.shapes.pop() else {
+            return false;
+        };
+        self.marks.push(shape.bounds());
+        self.invalidate();
+        true
+    }
+
+    /// The selection with the shapes drawn over it, or None when there are no shapes
+    /// and the snapshot itself is the picture.
+    fn flatten(&self, sel: Rect) -> Result<Option<Dib>, String> {
+        if self.shapes.is_empty() {
+            return Ok(None);
+        }
+        let mut dib = Dib::new(sel.w, sel.h).ok_or("не удалось создать буфер снимка")?;
+        let (stride, row) = (self.width as usize * 4, sel.w as usize * 4);
+        let src = self.base.as_slice();
+        let dst = dib.as_mut_slice();
+        for y in 0..sel.h as usize {
+            let s = (sel.y as usize + y) * stride + sel.x as usize * 4;
+            dst[y * row..(y + 1) * row].copy_from_slice(&src[s..s + row]);
+        }
+        {
+            let g = ui::Canvas::from_hdc(dib.hdc).ok_or("GDI+ недоступен")?;
+            for shape in &self.shapes {
+                shape.paint(&g, -sel.x as f32, -sel.y as f32);
+            }
+        }
+        unsafe {
+            let _ = GdiFlush();
+        }
+        Ok(Some(dib))
+    }
+
     /// A press on an edge resizes the selection, inside it moves it.
     /// Returns false if the point is off the selection.
     fn grab_selection(&mut self, x: i32, y: i32) -> bool {
@@ -598,13 +692,14 @@ impl Overlay {
     }
 
     fn ensure_panel(&mut self, color: u32) {
-        let key = (self.hover, color);
+        let key = (self.hover, self.tool.map(Tool::button), color);
         let stale = match &self.panel_art {
-            Some((h, c, _)) => (*h, *c) != key,
+            Some((h, t, c, _)) => (*h, *t, *c) != key,
             None => true,
         };
         if stale {
-            self.panel_art = Some((key.0, key.1, ui::render_panel(key.0, key.1, self.m)));
+            let art = ui::render_panel(key.0, key.1, key.2, self.m);
+            self.panel_art = Some((key.0, key.1, key.2, art));
         }
     }
 
@@ -722,6 +817,22 @@ impl Overlay {
             if let Some(g) = ui::Canvas::from_hdc(self.back.hdc) {
                 // the layers are drawn only over the repainted areas
                 g.clip(rgn);
+                // shapes, under the border and the layers, cut to the selection
+                if let Some(s) = sel
+                    && (!self.shapes.is_empty() || self.draft.is_some())
+                {
+                    let inside: Vec<Rect> =
+                        dirty.iter().filter_map(|&r| intersect_rect(r, s)).collect();
+                    if !inside.is_empty() {
+                        let cut = region(&inside);
+                        g.clip(cut);
+                        for shape in self.shapes.iter().chain(&self.draft) {
+                            shape.paint(&g, 0.0, 0.0);
+                        }
+                        g.clip(rgn);
+                        let _ = DeleteObject(cut.into());
+                    }
+                }
                 if let Some(r) = self.sel
                     && r.w > 0
                     && r.h > 0
@@ -740,9 +851,9 @@ impl Overlay {
                     }
                 }
 
-                if matches!(self.mode, Mode::Selected | Mode::Palette) {
+                if matches!(self.mode, Mode::Selected | Mode::Palette | Mode::Drawing) {
                     self.ensure_panel(color);
-                    if let Some((_, _, art)) = &self.panel_art {
+                    if let Some((_, _, _, art)) = &self.panel_art {
                         let (px, py) = self.panel_pos;
                         let margin = self.m.panel_margin();
                         g.draw_image(art.bmp, px - margin, py - margin, art.w, art.h);
@@ -832,11 +943,17 @@ enum Action {
     Cancel,
     TogglePalette,
     Pick(usize),
+    Tool(Tool),
+    Undo,
 }
 
 fn panel_action(index: usize) -> Option<Action> {
+    if let Some(tool) = Tool::from_button(index) {
+        return Some(Action::Tool(tool));
+    }
     match index {
         4 => Some(Action::TogglePalette),
+        5 => Some(Action::Undo),
         6 => Some(Action::Save),
         7 => Some(Action::Copy),
         8 => Some(Action::Cancel),
@@ -1015,6 +1132,32 @@ impl App {
         }
     }
 
+    /// Runs `f` on the picture of the selection: the snapshot with the shapes over it.
+    fn with_picture<R>(
+        overlay: &Overlay,
+        sel: Rect,
+        f: impl FnOnce(&Frame, Rect) -> Result<R, String>,
+    ) -> Result<R, String> {
+        match overlay.flatten(sel)? {
+            Some(dib) => {
+                let frame = Frame {
+                    width: dib.w,
+                    height: dib.h,
+                    bgra: dib.as_slice(),
+                };
+                f(&frame, Rect { x: 0, y: 0, ..sel })
+            }
+            None => {
+                let frame = Frame {
+                    width: overlay.base.w,
+                    height: overlay.base.h,
+                    bgra: overlay.base.as_slice(),
+                };
+                f(&frame, sel)
+            }
+        }
+    }
+
     pub fn copy_selection(&mut self) {
         let Some(overlay) = self.overlay.as_ref() else {
             return;
@@ -1023,12 +1166,7 @@ impl App {
         if sel.is_empty() {
             return;
         }
-        let frame = Frame {
-            width: overlay.base.w,
-            height: overlay.base.h,
-            bgra: overlay.base.as_slice(),
-        };
-        let result = crate::clipboard::copy(&frame, sel);
+        let result = Self::with_picture(overlay, sel, crate::clipboard::copy);
         match result {
             Ok(()) => {
                 log::info(&format!("скопировано {}×{}", sel.w, sel.h));
@@ -1054,17 +1192,15 @@ impl App {
         if sel.is_empty() {
             return;
         }
-        let frame = Frame {
-            width: overlay.base.w,
-            height: overlay.base.h,
-            bgra: overlay.base.as_slice(),
-        };
         let dir = if self.cfg.save_dir.trim().is_empty() {
             storage::downloads_dir()
         } else {
             self.cfg.save_path()
         };
-        let result = storage::save_png(&frame, sel, &dir, &self.cfg.filename_prefix);
+        let prefix = &self.cfg.filename_prefix;
+        let result = Self::with_picture(overlay, sel, |frame, area| {
+            storage::save_png(frame, area, &dir, prefix)
+        });
         match result {
             Ok(path) => {
                 log::info(&format!("сохранено: {}", path.display()));
@@ -1119,8 +1255,28 @@ impl App {
         overlay.mark_ui();
     }
 
-    /// A hand over active buttons and swatches, resize arrows on the selection edges,
-    /// a move cursor inside the selection, an arrow everywhere else.
+    /// Selects the tool, or puts it down if it is already selected.
+    fn toggle_tool(&mut self, tool: Tool) {
+        let Some(overlay) = self.overlay.as_mut() else {
+            return;
+        };
+        overlay.tool = (overlay.tool != Some(tool)).then_some(tool);
+        overlay.mark_ui();
+    }
+
+    /// Removes the last shape (the "undo" button, Ctrl+Z).
+    pub fn undo(&mut self) {
+        if let Some(overlay) = self.overlay.as_mut()
+            && matches!(overlay.mode, Mode::Selected | Mode::Palette)
+            && overlay.undo()
+        {
+            log::info("рисование: отменена последняя фигура");
+        }
+    }
+
+    /// A hand over active buttons and swatches, a crosshair where the tool draws,
+    /// resize arrows on the selection edges, a move cursor inside the selection,
+    /// an arrow everywhere else.
     pub fn cursor_at(&self, x: i32, y: i32) -> Cursor {
         let Some(overlay) = self.overlay.as_ref() else {
             return Cursor::Arrow;
@@ -1128,20 +1284,27 @@ impl App {
         match overlay.mode {
             Mode::Moving => Cursor::Move,
             Mode::Resizing => overlay.edges.cursor(),
+            Mode::Drawing => Cursor::Cross,
             Mode::Selected | Mode::Palette => {
                 if overlay.hit_palette(x, y).is_some() {
                     return Cursor::Hand;
                 }
                 if let Some(index) = overlay.hit_panel(x, y) {
-                    // stage 2 tools and "undo" are not active yet
-                    return if matches!(index, 4 | 6 | 7 | 8) {
-                        Cursor::Hand
-                    } else {
-                        Cursor::Arrow
+                    // the pen, the rectangle and the text are not there yet
+                    let active = match index {
+                        5 => !overlay.shapes.is_empty(),
+                        i => Tool::from_button(i).is_some() || matches!(i, 4 | 6 | 7 | 8),
                     };
+                    return if active { Cursor::Hand } else { Cursor::Arrow };
                 }
                 if overlay.on_ui(x, y) {
                     return Cursor::Arrow;
+                }
+                if overlay.mode == Mode::Selected
+                    && overlay.tool.is_some()
+                    && overlay.sel.is_some_and(|s| contains(s, x, y))
+                {
+                    return Cursor::Cross;
                 }
                 if let Some(edges) = overlay.edges_at(x, y) {
                     return edges.cursor();
@@ -1163,6 +1326,7 @@ impl App {
             Mode::Selecting => overlay.update_select(x, y),
             Mode::Moving => overlay.update_move(x, y),
             Mode::Resizing => overlay.update_resize(x, y),
+            Mode::Drawing => overlay.update_draw(x, y),
             Mode::Selected => {
                 let hover = overlay.hit_panel(x, y);
                 if hover != overlay.hover {
@@ -1183,6 +1347,7 @@ impl App {
     }
 
     pub fn on_lbutton_down(&mut self, x: i32, y: i32) {
+        let color = self.cfg.color_argb();
         let action = {
             let Some(overlay) = self.overlay.as_mut() else {
                 return;
@@ -1216,8 +1381,21 @@ impl App {
                     Some(a) => Some(a),
                     None if overlay.on_ui(x, y) => None,
                     None => {
-                        if !overlay.grab_selection(x, y) {
-                            overlay.begin_select(x, y);
+                        // with a tool, the inside of the selection is for drawing and a
+                        // press outside it starts no new selection, so the shapes stay;
+                        // the edges still resize it from outside
+                        match overlay.tool {
+                            Some(tool) if overlay.sel.is_some_and(|s| contains(s, x, y)) => {
+                                overlay.begin_draw(x, y, tool, color, &self.cfg.tools);
+                            }
+                            Some(_) => {
+                                overlay.grab_selection(x, y);
+                            }
+                            None => {
+                                if !overlay.grab_selection(x, y) {
+                                    overlay.begin_select(x, y);
+                                }
+                            }
                         }
                         None
                     }
@@ -1234,11 +1412,22 @@ impl App {
             Some(Action::Cancel) => self.cancel("кнопка закрыть"),
             Some(Action::TogglePalette) => self.toggle_palette(),
             Some(Action::Pick(index)) => self.pick_color(index),
+            Some(Action::Tool(tool)) => self.toggle_tool(tool),
+            Some(Action::Undo) => self.undo(),
             None => {}
         }
     }
 
     pub fn on_lbutton_up(&mut self, _x: i32, _y: i32) {
+        if let Some(overlay) = self.overlay.as_mut()
+            && overlay.mode == Mode::Drawing
+        {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            overlay.end_draw();
+            return;
+        }
         let mut cancel = false;
         if let Some(overlay) = self.overlay.as_mut()
             && matches!(
@@ -1296,6 +1485,7 @@ impl App {
                 }
             }
             v if v == b'S' as u32 && ctrl => self.save_selection(),
+            v if v == b'Z' as u32 && ctrl => self.undo(),
             0x31..=0x39 => {
                 let index = (vk - 0x31) as usize;
                 self.pick_color(index);
@@ -1351,7 +1541,7 @@ impl App {
         perf.paint_ms.push(ms_since(started));
         if matches!(
             overlay.mode,
-            Mode::Selecting | Mode::Moving | Mode::Resizing
+            Mode::Selecting | Mode::Moving | Mode::Resizing | Mode::Drawing
         ) {
             let now = std::time::Instant::now();
             if let Some(last) = perf.last_drag_paint {
