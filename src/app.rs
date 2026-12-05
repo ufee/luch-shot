@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::beam::{self, Beam};
 use crate::capture::{self, Frame, Rect};
 use crate::config::{Config, Tools};
-use crate::draw::{self, Shape, Tool};
+use crate::draw::{self, Outline, Shape, Tool};
 use crate::log;
 use crate::storage;
 use crate::tray::{self, Tray};
@@ -89,6 +89,8 @@ pub enum Cursor {
     SizeNESW,
     /// Drawing with a tool.
     Cross,
+    /// Placing text.
+    Text,
 }
 
 fn contains(r: Rect, x: i32, y: i32) -> bool {
@@ -374,6 +376,10 @@ pub struct Overlay {
     shapes: Vec<Shape>,
     /// The shape being dragged (`Mode::Drawing`).
     draft: Option<Shape>,
+    /// The text being typed; it joins `shapes` when typing ends.
+    typing: Option<Shape>,
+    /// The first half of a UTF-16 surrogate pair from WM_CHAR.
+    surrogate: Option<u16>,
     panel_art: Option<(Option<usize>, Option<usize>, u32, Art)>,
     palette_art: Option<(usize, Art)>,
     label_art: Option<(String, Art)>,
@@ -420,6 +426,8 @@ impl Overlay {
             tool: None,
             shapes: Vec::new(),
             draft: None,
+            typing: None,
+            surrogate: None,
             panel_art: None,
             palette_art: None,
             label_art: None,
@@ -458,7 +466,7 @@ impl Overlay {
             self.mark_ui();
         }
         // a new selection starts a new picture
-        for shape in self.shapes.drain(..) {
+        for shape in self.shapes.drain(..).chain(self.typing.take()) {
             self.marks.push(shape.bounds());
         }
         self.mode = Mode::Selecting;
@@ -550,9 +558,20 @@ impl Overlay {
             self.mark_ui();
         }
         let p = (x as f32 + 0.5, y as f32 + 0.5);
+        let width = |config: u8| self.m.f(draw::stroke_width(config));
         self.draft = Some(match tool {
-            Tool::Arrow => {
-                Shape::arrow(p, p, color, self.m.f(draw::stroke_width(tools.arrow_width)))
+            Tool::Arrow => Shape::arrow(p, p, color, width(tools.arrow_width)),
+            Tool::Pen => Shape::pen(p, color, width(tools.pencil_width)),
+            Tool::Rect => Shape::frame(
+                p,
+                p,
+                Outline::from_config(&tools.shape),
+                color,
+                width(tools.rect_width),
+            ),
+            Tool::Text => {
+                self.begin_text(x, y, color, tools);
+                return;
             }
         });
         self.mode = Mode::Drawing;
@@ -565,11 +584,86 @@ impl Overlay {
         let Some(shape) = self.draft.as_mut() else {
             return;
         };
+        let before = self.marks.len();
+        shape.drag_to((x as f32 + 0.5, y as f32 + 0.5), &mut self.marks);
+        if self.marks.len() != before {
+            self.invalidate();
+        }
+    }
+
+    /// Ends the text being typed and starts a new one with the caret at `(x, y)`.
+    fn begin_text(&mut self, x: i32, y: i32, color: u32, tools: &Tools) {
+        self.commit_text();
+        let size = self.m.f(draw::text_size(tools.text_size));
+        let mut shape = Shape::text((x as f32, y as f32), color, size);
+        // the caret is centered on the click
+        if let Some((_, _, _, h)) = shape.caret() {
+            shape = Shape::text((x as f32, (y as f32 - h / 2.0).round()), color, size);
+        }
+        self.marks.push(shape.bounds());
+        self.typing = Some(shape);
+        self.invalidate();
+    }
+
+    /// Keeps the text being typed as a shape, unless it is blank.
+    fn commit_text(&mut self) {
+        self.surrogate = None;
+        if let Some(shape) = self.typing.take() {
+            self.marks.push(shape.bounds());
+            if shape.is_visible() {
+                self.shapes.push(shape);
+            }
+            self.invalidate();
+        }
+    }
+
+    /// Changes the text being typed. Returns false when no text is being typed.
+    fn edit_text(&mut self, f: impl FnOnce(&mut String)) -> bool {
+        let Some(shape) = self.typing.as_mut() else {
+            return false;
+        };
+        let mut text = shape.text_value().unwrap_or_default().to_owned();
+        f(&mut text);
         let before = shape.bounds();
-        shape.drag_to((x as f32 + 0.5, y as f32 + 0.5));
+        shape.set_text(text);
         let after = shape.bounds();
         self.marks.extend([before, after]);
         self.invalidate();
+        true
+    }
+
+    /// Types one UTF-16 unit from WM_CHAR into the text.
+    fn type_unit(&mut self, unit: u16) {
+        if self.typing.is_none() {
+            return;
+        }
+        let ch = match unit {
+            0xD800..=0xDBFF => {
+                self.surrogate = Some(unit);
+                return;
+            }
+            0xDC00..=0xDFFF => {
+                let Some(high) = self.surrogate.take() else {
+                    return;
+                };
+                char::decode_utf16([high, unit]).next().and_then(Result::ok)
+            }
+            // Backspace takes the last character
+            0x08 => {
+                self.edit_text(|t| {
+                    t.pop();
+                });
+                return;
+            }
+            0x0D => Some('\n'),
+            // other control characters (Tab, Esc, Ctrl+letter) are not text
+            0..0x20 | 0x7F => None,
+            u => char::from_u32(u32::from(u)),
+        };
+        self.surrogate = None;
+        if let Some(ch) = ch {
+            self.edit_text(|t| t.push(ch));
+        }
     }
 
     /// Keeps the dragged shape, unless it was only a click.
@@ -584,9 +678,11 @@ impl Overlay {
         self.invalidate();
     }
 
-    /// Removes the last shape. Returns false if there was none.
+    /// Removes the text being typed, otherwise the last shape. Returns false if there
+    /// was none.
     fn undo(&mut self) -> bool {
-        let Some(shape) = self.shapes.pop() else {
+        self.surrogate = None;
+        let Some(shape) = self.typing.take().or_else(|| self.shapes.pop()) else {
             return false;
         };
         self.marks.push(shape.bounds());
@@ -819,15 +915,18 @@ impl Overlay {
                 g.clip(rgn);
                 // shapes, under the border and the layers, cut to the selection
                 if let Some(s) = sel
-                    && (!self.shapes.is_empty() || self.draft.is_some())
+                    && (!self.shapes.is_empty() || self.draft.is_some() || self.typing.is_some())
                 {
                     let inside: Vec<Rect> =
                         dirty.iter().filter_map(|&r| intersect_rect(r, s)).collect();
                     if !inside.is_empty() {
                         let cut = region(&inside);
                         g.clip(cut);
-                        for shape in self.shapes.iter().chain(&self.draft) {
+                        for shape in self.shapes.iter().chain(&self.draft).chain(&self.typing) {
                             shape.paint(&g, 0.0, 0.0);
+                        }
+                        if let Some((x, y, w, h)) = self.typing.as_ref().and_then(Shape::caret) {
+                            g.fill_rect(x.round(), y.round(), w, h.round(), color);
                         }
                         g.clip(rgn);
                         let _ = DeleteObject(cut.into());
@@ -1159,6 +1258,7 @@ impl App {
     }
 
     pub fn copy_selection(&mut self) {
+        self.commit_text();
         let Some(overlay) = self.overlay.as_ref() else {
             return;
         };
@@ -1185,6 +1285,7 @@ impl App {
     }
 
     pub fn save_selection(&mut self) {
+        self.commit_text();
         let Some(overlay) = self.overlay.as_ref() else {
             return;
         };
@@ -1228,11 +1329,37 @@ impl App {
         if let Err(e) = self.cfg.save() {
             log::warn(&format!("конфиг: {e}"));
         }
+        let color = self.cfg.color_argb();
         if let Some(overlay) = self.overlay.as_mut() {
             overlay.mode = Mode::Selected;
             overlay.swatch_hover = None;
+            // the text being typed takes the new color
+            if let Some(shape) = overlay.typing.as_mut() {
+                shape.set_color(color);
+                overlay.marks.push(shape.bounds());
+            }
             overlay.mark_ui();
         }
+    }
+
+    /// Ends typing: the text becomes a shape.
+    fn commit_text(&mut self) {
+        if let Some(overlay) = self.overlay.as_mut() {
+            overlay.commit_text();
+        }
+    }
+
+    /// Text typed into the overlay (WM_CHAR), one UTF-16 unit.
+    pub fn on_char(&mut self, unit: u16) {
+        if let Some(overlay) = self.overlay.as_mut()
+            && matches!(overlay.mode, Mode::Selected | Mode::Palette)
+        {
+            overlay.type_unit(unit);
+        }
+    }
+
+    fn is_typing(&self) -> bool {
+        self.overlay.as_ref().is_some_and(|o| o.typing.is_some())
     }
 
     pub fn toggle_palette(&mut self) {
@@ -1260,6 +1387,7 @@ impl App {
         let Some(overlay) = self.overlay.as_mut() else {
             return;
         };
+        overlay.commit_text();
         overlay.tool = (overlay.tool != Some(tool)).then_some(tool);
         overlay.mark_ui();
     }
@@ -1274,9 +1402,9 @@ impl App {
         }
     }
 
-    /// A hand over active buttons and swatches, a crosshair where the tool draws,
-    /// resize arrows on the selection edges, a move cursor inside the selection,
-    /// an arrow everywhere else.
+    /// A hand over active buttons and swatches, a crosshair where the tool draws (an
+    /// I-beam for text), resize arrows on the selection edges, a move cursor inside the
+    /// selection, an arrow everywhere else.
     pub fn cursor_at(&self, x: i32, y: i32) -> Cursor {
         let Some(overlay) = self.overlay.as_ref() else {
             return Cursor::Arrow;
@@ -1290,9 +1418,8 @@ impl App {
                     return Cursor::Hand;
                 }
                 if let Some(index) = overlay.hit_panel(x, y) {
-                    // the pen, the rectangle and the text are not there yet
                     let active = match index {
-                        5 => !overlay.shapes.is_empty(),
+                        5 => !overlay.shapes.is_empty() || overlay.typing.is_some(),
                         i => Tool::from_button(i).is_some() || matches!(i, 4 | 6 | 7 | 8),
                     };
                     return if active { Cursor::Hand } else { Cursor::Arrow };
@@ -1301,10 +1428,14 @@ impl App {
                     return Cursor::Arrow;
                 }
                 if overlay.mode == Mode::Selected
-                    && overlay.tool.is_some()
+                    && let Some(tool) = overlay.tool
                     && overlay.sel.is_some_and(|s| contains(s, x, y))
                 {
-                    return Cursor::Cross;
+                    return if tool == Tool::Text {
+                        Cursor::Text
+                    } else {
+                        Cursor::Cross
+                    };
                 }
                 if let Some(edges) = overlay.edges_at(x, y) {
                     return edges.cursor();
@@ -1469,16 +1600,21 @@ impl App {
 
     pub fn on_key(&mut self, vk: u32) {
         let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+        // while typing, Enter and the digits are text (WM_CHAR); Ctrl+Enter still copies
+        let typing = self.is_typing();
         match vk {
             v if v == VK_ESCAPE.0 as u32 => {
                 let palette_open =
                     matches!(self.overlay.as_ref().map(|o| o.mode), Some(Mode::Palette));
                 if palette_open {
                     self.toggle_palette();
+                } else if typing {
+                    self.commit_text();
                 } else {
                     self.cancel("Esc");
                 }
             }
+            _ if typing && !ctrl => {}
             v if v == VK_RETURN.0 as u32 => {
                 if self.selection().map(|r| !r.is_empty()).unwrap_or(false) {
                     self.copy_selection();

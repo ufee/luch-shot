@@ -1,7 +1,7 @@
 //! Drawing over the selection: tools and the shapes they leave, in overlay pixels.
 
 use crate::capture::Rect;
-use crate::ui::Canvas;
+use crate::ui::{self, Canvas};
 
 /// A stroke width from the config (`tools.*_width`), in logical pixels: a broken
 /// value stays drawable.
@@ -9,9 +9,17 @@ pub fn stroke_width(config: u8) -> f32 {
     f32::from(config.clamp(1, 16))
 }
 
+/// A text size from the config (`tools.text_size`), in logical pixels.
+pub fn text_size(config: u8) -> f32 {
+    f32::from(config.clamp(8, 96))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Arrow,
+    Pen,
+    Rect,
+    Text,
 }
 
 impl Tool {
@@ -19,13 +27,38 @@ impl Tool {
     pub fn button(self) -> usize {
         match self {
             Tool::Arrow => 0,
+            Tool::Pen => 1,
+            Tool::Rect => 2,
+            Tool::Text => 3,
         }
     }
 
     pub fn from_button(index: usize) -> Option<Tool> {
         match index {
             0 => Some(Tool::Arrow),
+            1 => Some(Tool::Pen),
+            2 => Some(Tool::Rect),
+            3 => Some(Tool::Text),
             _ => None,
+        }
+    }
+}
+
+/// The outline the rectangle tool draws (`tools.shape`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outline {
+    Rect,
+    Ellipse,
+    Round,
+}
+
+impl Outline {
+    /// An unknown value falls back to the plain rectangle.
+    pub fn from_config(value: &str) -> Outline {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "ellipse" => Outline::Ellipse,
+            "round" | "rounded" => Outline::Round,
+            _ => Outline::Rect,
         }
     }
 }
@@ -36,7 +69,17 @@ type Pt = (f32, f32);
 const HEAD_LEN: f32 = 6.0;
 const HEAD_HALF: f32 = 3.2;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Corner radius of the rounded rectangle, in stroke widths.
+const ROUND_RADIUS: f32 = 4.0;
+
+/// Text lines as measured by the font: the advance of each line and the line height.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextLayout {
+    pub widths: Vec<f32>,
+    pub line_h: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     /// A line from `from` with a filled head at `to`.
     Arrow {
@@ -44,6 +87,30 @@ pub enum Shape {
         to: Pt,
         color: u32,
         width: f32,
+    },
+    /// A freehand line through `points`; `lo` and `hi` are their bounding box.
+    Pen {
+        points: Vec<Pt>,
+        lo: Pt,
+        hi: Pt,
+        color: u32,
+        width: f32,
+    },
+    /// An outline in the box between two corners.
+    Frame {
+        from: Pt,
+        to: Pt,
+        kind: Outline,
+        color: u32,
+        width: f32,
+    },
+    /// Lines of text with the top left corner at `at`; `size` is the em size.
+    Text {
+        at: Pt,
+        text: String,
+        layout: TextLayout,
+        color: u32,
+        size: f32,
     },
 }
 
@@ -80,6 +147,23 @@ fn arrow_geom(from: Pt, to: Pt, width: f32) -> Option<ArrowGeom> {
     })
 }
 
+/// The whole pixels around the box `lo..hi` grown by `pad`.
+fn box_bounds(lo: Pt, hi: Pt, pad: f32) -> Rect {
+    let (x0, y0) = ((lo.0 - pad).floor() as i32, (lo.1 - pad).floor() as i32);
+    let (x1, y1) = ((hi.0 + pad).ceil() as i32, (hi.1 + pad).ceil() as i32);
+    Rect::from_points(x0, y0, x1, y1)
+}
+
+fn span(a: Pt, b: Pt) -> (Pt, Pt) {
+    ((a.0.min(b.0), a.1.min(b.1)), (a.0.max(b.0), a.1.max(b.1)))
+}
+
+/// The box between two corners: x, y, width, height.
+fn frame_box(from: Pt, to: Pt) -> (f32, f32, f32, f32) {
+    let (lo, hi) = span(from, to);
+    (lo.0, lo.1, hi.0 - lo.0, hi.1 - lo.1)
+}
+
 impl Shape {
     pub fn arrow(from: Pt, to: Pt, color: u32, width: f32) -> Shape {
         Shape::Arrow {
@@ -90,58 +174,238 @@ impl Shape {
         }
     }
 
-    /// Moves the dragged end of the shape.
-    pub fn drag_to(&mut self, p: Pt) {
-        match self {
-            Shape::Arrow { to, .. } => *to = p,
+    pub fn pen(at: Pt, color: u32, width: f32) -> Shape {
+        Shape::Pen {
+            points: vec![at],
+            lo: at,
+            hi: at,
+            color,
+            width,
         }
     }
 
-    /// Long enough to keep: a click without a drag leaves nothing.
+    pub fn frame(from: Pt, to: Pt, kind: Outline, color: u32, width: f32) -> Shape {
+        Shape::Frame {
+            from,
+            to,
+            kind,
+            color,
+            width,
+        }
+    }
+
+    /// An empty text at `at`, measured by the font.
+    pub fn text(at: Pt, color: u32, size: f32) -> Shape {
+        let mut shape = Shape::Text {
+            at,
+            text: String::new(),
+            layout: TextLayout {
+                widths: vec![0.0],
+                line_h: size * 1.33,
+            },
+            color,
+            size,
+        };
+        shape.set_text(String::new());
+        shape
+    }
+
+    /// Replaces the text of a text shape and measures it again.
+    pub fn set_text(&mut self, value: String) {
+        if let Shape::Text {
+            text, layout, size, ..
+        } = self
+        {
+            if let Some(measured) = ui::measure_lines(&value, *size) {
+                *layout = measured;
+            } else {
+                // no GDI+: a rough guess keeps the bounds sane
+                *layout = TextLayout {
+                    widths: value
+                        .split('\n')
+                        .map(|l| l.chars().count() as f32 * *size * 0.55)
+                        .collect(),
+                    line_h: *size * 1.33,
+                };
+            }
+            *text = value;
+        }
+    }
+
+    /// The text of a text shape.
+    pub fn text_value(&self) -> Option<&str> {
+        match self {
+            Shape::Text { text, .. } => Some(text),
+            _ => None,
+        }
+    }
+
+    pub fn set_color(&mut self, value: u32) {
+        match self {
+            Shape::Arrow { color, .. }
+            | Shape::Pen { color, .. }
+            | Shape::Frame { color, .. }
+            | Shape::Text { color, .. } => *color = value,
+        }
+    }
+
+    /// Moves the dragged end of the shape; `dirty` gets the areas to repaint.
+    pub fn drag_to(&mut self, p: Pt, dirty: &mut Vec<Rect>) {
+        if let Shape::Pen {
+            points,
+            lo,
+            hi,
+            width,
+            ..
+        } = self
+        {
+            let last = *points.last().unwrap_or(&p);
+            // the mouse reports every pixel: skip the ones that add nothing
+            if (p.0 - last.0).hypot(p.1 - last.1) < 1.0 {
+                return;
+            }
+            points.push(p);
+            (*lo, *hi) = (
+                (lo.0.min(p.0), lo.1.min(p.1)),
+                (hi.0.max(p.0), hi.1.max(p.1)),
+            );
+            // only the new segment changes; its round join reaches back half a width
+            let (a, b) = span(last, p);
+            dirty.push(box_bounds(a, b, *width + 2.0));
+            return;
+        }
+        dirty.push(self.bounds());
+        match self {
+            Shape::Arrow { to, .. } | Shape::Frame { to, .. } => *to = p,
+            Shape::Pen { .. } | Shape::Text { .. } => {}
+        }
+        dirty.push(self.bounds());
+    }
+
+    /// Big enough to keep: a click without a drag leaves nothing.
     pub fn is_visible(&self) -> bool {
-        match *self {
+        match self {
             Shape::Arrow {
                 from, to, width, ..
             } => (to.0 - from.0).hypot(to.1 - from.1) >= width * 3.0,
+            Shape::Pen { lo, hi, width, .. } => (hi.0 - lo.0).max(hi.1 - lo.1) >= *width,
+            Shape::Frame {
+                from, to, width, ..
+            } => {
+                let (_, _, w, h) = frame_box(*from, *to);
+                w >= width * 2.0 && h >= width * 2.0
+            }
+            Shape::Text { text, .. } => !text.trim().is_empty(),
         }
     }
 
     /// The pixels the shape may touch, antialiasing included.
     pub fn bounds(&self) -> Rect {
-        match *self {
+        match self {
             Shape::Arrow {
                 from, to, width, ..
             } => {
-                let (x0, y0) = (from.0.min(to.0), from.1.min(to.1));
-                let (x1, y1) = (from.0.max(to.0), from.1.max(to.1));
+                let (lo, hi) = span(*from, *to);
                 // the head spreads sideways of the end point, its outline a bit further
-                let pad = width * (HEAD_HALF + 0.5) + 2.0;
-                let (x0, y0) = ((x0 - pad).floor() as i32, (y0 - pad).floor() as i32);
-                let (x1, y1) = ((x1 + pad).ceil() as i32, (y1 + pad).ceil() as i32);
-                Rect::from_points(x0, y0, x1, y1)
+                box_bounds(lo, hi, width * (HEAD_HALF + 0.5) + 2.0)
             }
+            Shape::Pen { lo, hi, width, .. } => box_bounds(*lo, *hi, width / 2.0 + 2.0),
+            Shape::Frame {
+                from, to, width, ..
+            } => {
+                let (lo, hi) = span(*from, *to);
+                // a mitred corner sticks out by width / 2 * sqrt(2)
+                box_bounds(lo, hi, width * 0.75 + 2.0)
+            }
+            Shape::Text {
+                at, layout, size, ..
+            } => {
+                let (w, h) = text_extent(layout);
+                // glyphs overhang their advance a little; the caret sits past the end
+                let pad = size * 0.25 + 2.0;
+                box_bounds(*at, (at.0 + w + caret_width(*size) + 1.0, at.1 + h), pad)
+            }
+        }
+    }
+
+    /// The caret after the last character of a text shape: top left, width, height.
+    pub fn caret(&self) -> Option<(f32, f32, f32, f32)> {
+        match self {
+            Shape::Text {
+                at, layout, size, ..
+            } => {
+                let row = layout.widths.len().saturating_sub(1);
+                let x = at.0 + layout.widths.last().copied().unwrap_or(0.0) + 1.0;
+                let y = at.1 + row as f32 * layout.line_h;
+                Some((x, y, caret_width(*size), layout.line_h))
+            }
+            _ => None,
         }
     }
 
     /// Draws the shape shifted by `(dx, dy)`.
     pub fn paint(&self, g: &Canvas, dx: f32, dy: f32) {
-        match *self {
+        let at = |p: Pt| (p.0 + dx, p.1 + dy);
+        match self {
             Shape::Arrow {
                 from,
                 to,
                 color,
                 width,
             } => {
-                let Some(a) = arrow_geom(from, to, width) else {
+                let Some(a) = arrow_geom(*from, *to, *width) else {
                     return;
                 };
-                let at = |p: Pt| (p.0 + dx, p.1 + dy);
                 let (s0, s1) = (at(a.shaft.0), at(a.shaft.1));
-                g.line(s0.0, s0.1, s1.0, s1.1, color, width);
-                g.fill_polygon(&a.head.map(at), color, a.round);
+                g.line(s0.0, s0.1, s1.0, s1.1, *color, *width);
+                g.fill_polygon(&a.head.map(at), *color, a.round);
+            }
+            Shape::Pen {
+                points,
+                color,
+                width,
+                ..
+            } => {
+                let pts: Vec<Pt> = points.iter().map(|&p| at(p)).collect();
+                g.polyline(&pts, *color, *width);
+            }
+            Shape::Frame {
+                from,
+                to,
+                kind,
+                color,
+                width,
+            } => {
+                let (x, y, w, h) = frame_box(at(*from), at(*to));
+                match kind {
+                    Outline::Rect => g.stroke_rect(x, y, w, h, *color, *width),
+                    Outline::Ellipse => g.stroke_ellipse(x, y, w, h, *color, *width),
+                    Outline::Round => {
+                        g.stroke_round(x, y, w, h, width * ROUND_RADIUS, *color, *width)
+                    }
+                }
+            }
+            Shape::Text {
+                at: origin,
+                text,
+                layout,
+                color,
+                size,
+            } => {
+                let (x, y) = at(*origin);
+                g.fill_text(text, x, y, *size, layout.line_h, *color);
             }
         }
     }
+}
+
+fn text_extent(layout: &TextLayout) -> (f32, f32) {
+    let w = layout.widths.iter().copied().fold(0.0, f32::max);
+    (w, layout.widths.len().max(1) as f32 * layout.line_h)
+}
+
+fn caret_width(size: f32) -> f32 {
+    (size / 14.0).max(1.0).round()
 }
 
 #[cfg(test)]
@@ -199,7 +463,94 @@ mod tests {
 
     #[test]
     fn tools_map_to_panel_buttons() {
-        assert_eq!(Tool::from_button(Tool::Arrow.button()), Some(Tool::Arrow));
+        for tool in [Tool::Arrow, Tool::Pen, Tool::Rect, Tool::Text] {
+            assert_eq!(Tool::from_button(tool.button()), Some(tool));
+        }
         assert_eq!(Tool::from_button(4), None);
+    }
+
+    #[test]
+    fn pen_grows_its_bounds_and_repaints_only_the_new_segment() {
+        let mut pen = Shape::pen((50.0, 50.0), 0, 4.0);
+        assert!(!pen.is_visible(), "a click draws nothing");
+        let mut dirty = Vec::new();
+        pen.drag_to((50.4, 50.3), &mut dirty);
+        assert!(dirty.is_empty(), "sub-pixel moves are skipped");
+        for p in [(80.0, 20.0), (10.0, 90.0), (120.0, 60.0)] {
+            dirty.clear();
+            pen.drag_to(p, &mut dirty);
+            assert_eq!(dirty.len(), 1);
+            assert!(inside(dirty[0], (p.0 + 2.0, p.1 + 2.0)));
+            assert!(inside(pen.bounds(), (p.0 + 2.0, p.1 - 2.0)));
+        }
+        assert!(pen.is_visible());
+        let r = pen.bounds();
+        assert!(r.x <= 8 && r.y <= 18 && r.x + r.w >= 122 && r.y + r.h >= 92);
+    }
+
+    #[test]
+    fn frame_covers_both_corners_in_any_direction() {
+        let width = 3.0;
+        for (from, to) in [((10.0, 10.0), (90.0, 60.0)), ((90.0, 60.0), (10.0, 10.0))] {
+            let mut f = Shape::frame(from, from, Outline::Rect, 0, width);
+            let mut dirty = Vec::new();
+            f.drag_to(to, &mut dirty);
+            assert_eq!(dirty.len(), 2, "old and new bounds");
+            let r = f.bounds();
+            for p in [from, to] {
+                for q in [(p.0 - width, p.1 - width), (p.0 + width, p.1 + width)] {
+                    assert!(inside(r, q), "{q:?} in {r:?}");
+                }
+            }
+            assert!(f.is_visible());
+        }
+        assert!(!Shape::frame((0.0, 0.0), (40.0, 4.0), Outline::Rect, 0, 3.0).is_visible());
+    }
+
+    #[test]
+    fn frame_kind_from_config() {
+        assert_eq!(Outline::from_config("rect"), Outline::Rect);
+        assert_eq!(Outline::from_config("Ellipse"), Outline::Ellipse);
+        assert_eq!(Outline::from_config("round"), Outline::Round);
+        assert_eq!(Outline::from_config("rounded"), Outline::Round);
+        assert_eq!(Outline::from_config("hexagon"), Outline::Rect);
+    }
+
+    #[test]
+    fn text_bounds_hold_every_line_and_the_caret() {
+        let shape = Shape::Text {
+            at: (100.0, 40.0),
+            text: "ab\nlonger\n".into(),
+            layout: TextLayout {
+                widths: vec![20.0, 60.0, 0.0],
+                line_h: 21.0,
+            },
+            color: 0,
+            size: 16.0,
+        };
+        let r = shape.bounds();
+        assert!(inside(r, (100.0, 40.0)) && inside(r, (160.0, 40.0 + 63.0)));
+        let (cx, cy, cw, ch) = shape.caret().unwrap();
+        assert_eq!(
+            (cx, cy),
+            (101.0, 82.0),
+            "the caret starts the empty last line"
+        );
+        assert!(inside(r, (cx + cw, cy + ch)));
+        assert!(shape.is_visible());
+        let mut blank = shape;
+        if let Shape::Text { text, .. } = &mut blank {
+            *text = " \n ".into();
+        }
+        assert!(!blank.is_visible(), "blank text is dropped");
+    }
+
+    #[test]
+    fn config_sizes_stay_drawable() {
+        assert_eq!(stroke_width(0), 1.0);
+        assert_eq!(stroke_width(200), 16.0);
+        assert_eq!(text_size(0), 8.0);
+        assert_eq!(text_size(16), 16.0);
+        assert_eq!(text_size(255), 96.0);
     }
 }

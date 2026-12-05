@@ -8,16 +8,21 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Graphics::Gdi::{HDC, HRGN};
 use windows::Win32::Graphics::GdiPlus::{
-    CombineModeReplace, CompositingModeSourceOver, FillModeAlternate, GdipAddPathArc,
-    GdipAddPathLine, GdipClosePathFigure, GdipCreateBitmapFromScan0, GdipCreateFromHDC,
-    GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteGraphics,
-    GdipDeletePath, GdipDeletePen, GdipDisposeImage, GdipDrawImageRectI, GdipDrawPath,
-    GdipFillPath, GdipGetImageGraphicsContext, GdipSetClipHrgn, GdipSetCompositingMode,
-    GdipSetInterpolationMode, GdipSetPenEndCap, GdipSetPenLineJoin, GdipSetPenStartCap,
-    GdipSetPixelOffsetMode, GdipSetSmoothingMode, GdipStartPathFigure, GdiplusShutdown,
-    GdiplusStartup, GdiplusStartupInput, GdiplusStartupOutput, GpBitmap, GpBrush, GpGraphics,
-    GpPath, GpPen, GpSolidFill, InterpolationModeHighQualityBicubic, LineCapRound, LineJoinRound,
-    PixelOffsetModeHighQuality, SmoothingModeAntiAlias, UnitPixel,
+    CombineModeReplace, CompositingModeSourceOver, FillModeAlternate, FillModeWinding,
+    FontStyleRegular, GdipAddPathArc, GdipAddPathEllipse, GdipAddPathLine, GdipAddPathLine2,
+    GdipAddPathString, GdipCloneStringFormat, GdipClosePathFigure, GdipCreateBitmapFromScan0,
+    GdipCreateFont, GdipCreateFontFamilyFromName, GdipCreateFromHDC, GdipCreatePath,
+    GdipCreatePen1, GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteFont, GdipDeleteFontFamily,
+    GdipDeleteGraphics, GdipDeletePath, GdipDeletePen, GdipDeleteStringFormat, GdipDisposeImage,
+    GdipDrawImageRectI, GdipDrawPath, GdipFillPath, GdipGetImageGraphicsContext, GdipMeasureString,
+    GdipSetClipHrgn, GdipSetCompositingMode, GdipSetInterpolationMode, GdipSetPenEndCap,
+    GdipSetPenLineJoin, GdipSetPenStartCap, GdipSetPixelOffsetMode, GdipSetSmoothingMode,
+    GdipSetStringFormatFlags, GdipStartPathFigure, GdipStringFormatGetGenericTypographic,
+    GdiplusShutdown, GdiplusStartup, GdiplusStartupInput, GdiplusStartupOutput, GpBitmap, GpBrush,
+    GpFont, GpFontFamily, GpGraphics, GpPath, GpPen, GpSolidFill, GpStringFormat,
+    InterpolationModeHighQualityBicubic, LineCapRound, LineJoinRound, PixelOffsetModeHighQuality,
+    PointF, RectF, SmoothingModeAntiAlias, StringFormatFlagsMeasureTrailingSpaces,
+    StringFormatFlagsNoClip, UnitPixel,
 };
 use windows::core::BOOL;
 use windows::core::PCWSTR;
@@ -290,6 +295,22 @@ impl Canvas {
         }
     }
 
+    pub fn fill_rect(&self, x: f32, y: f32, w: f32, h: f32, argb: u32) {
+        unsafe {
+            let mut path: *mut GpPath = null_mut();
+            if GdipCreatePath(FillModeAlternate, &mut path).0 != 0 {
+                return;
+            }
+            add_rect(path, x, y, w, h);
+            let mut brush: *mut GpSolidFill = null_mut();
+            if GdipCreateSolidFill(argb, &mut brush).0 == 0 {
+                let _ = GdipFillPath(self.g, brush as *mut GpBrush, path);
+                let _ = GdipDeleteBrush(brush as *mut GpBrush);
+            }
+            let _ = GdipDeletePath(path);
+        }
+    }
+
     pub fn stroke_rect(&self, x: f32, y: f32, w: f32, h: f32, argb: u32, width: f32) {
         unsafe {
             let mut path: *mut GpPath = null_mut();
@@ -312,6 +333,77 @@ impl Canvas {
             }
             let _ = GdipAddPathLine(path, x0, y0, x1, y1);
             self.stroke_icon(path, argb, width);
+            let _ = GdipDeletePath(path);
+        }
+    }
+
+    /// A freehand line through the points, with round caps and joins.
+    pub fn polyline(&self, pts: &[(f32, f32)], argb: u32, width: f32) {
+        if pts.len() < 2 {
+            return;
+        }
+        let pts: Vec<PointF> = pts.iter().map(|&(x, y)| PointF { X: x, Y: y }).collect();
+        unsafe {
+            let mut path: *mut GpPath = null_mut();
+            if GdipCreatePath(FillModeAlternate, &mut path).0 != 0 {
+                return;
+            }
+            let _ = GdipAddPathLine2(path, pts.as_ptr(), pts.len() as i32);
+            self.stroke_icon(path, argb, width);
+            let _ = GdipDeletePath(path);
+        }
+    }
+
+    pub fn stroke_ellipse(&self, x: f32, y: f32, w: f32, h: f32, argb: u32, width: f32) {
+        unsafe {
+            let mut path: *mut GpPath = null_mut();
+            if GdipCreatePath(FillModeAlternate, &mut path).0 != 0 {
+                return;
+            }
+            let _ = GdipAddPathEllipse(path, x, y, w, h);
+            self.stroke_path(path, argb, width);
+            let _ = GdipDeletePath(path);
+        }
+    }
+
+    /// Lines of text as filled glyph outlines, the first line's top left at `(x, y)`:
+    /// antialiased like the other shapes on any surface, the same on screen and in the file.
+    pub fn fill_text(&self, text: &str, x: f32, y: f32, size: f32, line_h: f32, argb: u32) {
+        let Some(font) = TextFont::new(size) else {
+            return;
+        };
+        unsafe {
+            let mut path: *mut GpPath = null_mut();
+            if GdipCreatePath(FillModeWinding, &mut path).0 != 0 {
+                return;
+            }
+            for (i, line) in text.split('\n').enumerate() {
+                if line.is_empty() {
+                    continue;
+                }
+                let s = wide(line);
+                let rect = RectF {
+                    X: x,
+                    Y: y + i as f32 * line_h,
+                    Width: 0.0,
+                    Height: 0.0,
+                };
+                let _ = GdipAddPathString(
+                    path,
+                    pcw(&s),
+                    s.len() as i32 - 1,
+                    font.family,
+                    FontStyleRegular.0,
+                    size,
+                    &rect,
+                    font.format,
+                );
+            }
+            let mut brush: *mut GpSolidFill = null_mut();
+            if GdipCreateSolidFill(argb, &mut brush).0 == 0 {
+                let _ = GdipFillPath(self.g, brush as *mut GpBrush, path);
+                let _ = GdipDeleteBrush(brush as *mut GpBrush);
+            }
             let _ = GdipDeletePath(path);
         }
     }
@@ -389,6 +481,119 @@ impl Drop for Canvas {
             let _ = GdipDeleteGraphics(self.g);
         }
     }
+}
+
+// --- text shapes ---
+
+const TEXT_FONT: &str = "Segoe UI";
+
+/// The font of the text tool and the typographic layout it is measured and drawn with.
+struct TextFont {
+    family: *mut GpFontFamily,
+    font: *mut GpFont,
+    format: *mut GpStringFormat,
+}
+
+impl TextFont {
+    fn new(size: f32) -> Option<TextFont> {
+        let mut f = TextFont {
+            family: null_mut(),
+            font: null_mut(),
+            format: null_mut(),
+        };
+        unsafe {
+            let name = wide(TEXT_FONT);
+            if GdipCreateFontFamilyFromName(pcw(&name), null_mut(), &mut f.family).0 != 0 {
+                return None;
+            }
+            if GdipCreateFont(f.family, size, FontStyleRegular.0, UnitPixel, &mut f.font).0 != 0 {
+                return None;
+            }
+            // the generic typographic format is shared: change a copy of it
+            let mut generic: *mut GpStringFormat = null_mut();
+            if GdipStringFormatGetGenericTypographic(&mut generic).0 != 0
+                || GdipCloneStringFormat(generic, &mut f.format).0 != 0
+            {
+                return None;
+            }
+            // trailing spaces count, so the caret moves on a space
+            let _ = GdipSetStringFormatFlags(
+                f.format,
+                StringFormatFlagsNoClip.0 | StringFormatFlagsMeasureTrailingSpaces.0,
+            );
+        }
+        Some(f)
+    }
+
+    fn width(&self, g: *mut GpGraphics, line: &str) -> f32 {
+        if line.is_empty() {
+            return 0.0;
+        }
+        let s = wide(line);
+        let layout = RectF::default();
+        let mut bbox = RectF::default();
+        unsafe {
+            let status = GdipMeasureString(
+                g,
+                pcw(&s),
+                s.len() as i32 - 1,
+                self.font,
+                &layout,
+                self.format,
+                &mut bbox,
+                null_mut(),
+                null_mut(),
+            );
+            if status.0 != 0 { 0.0 } else { bbox.Width }
+        }
+    }
+}
+
+impl Drop for TextFont {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.format.is_null() {
+                let _ = GdipDeleteStringFormat(self.format);
+            }
+            if !self.font.is_null() {
+                let _ = GdipDeleteFont(self.font);
+            }
+            if !self.family.is_null() {
+                let _ = GdipDeleteFontFamily(self.family);
+            }
+        }
+    }
+}
+
+/// The advance of each line of `text` and the line height, for the text tool's font
+/// at `size` px. None if GDI+ is not running.
+pub fn measure_lines(text: &str, size: f32) -> Option<crate::draw::TextLayout> {
+    let font = TextFont::new(size)?;
+    let art = Art::new(1, 1);
+    let g = art.graphics()?;
+    // a line of capitals and descenders gives the full line height
+    let s = wide("Ag");
+    let layout = RectF::default();
+    let mut bbox = RectF::default();
+    let line_h = unsafe {
+        let status = GdipMeasureString(
+            g.g,
+            pcw(&s),
+            2,
+            font.font,
+            &layout,
+            font.format,
+            &mut bbox,
+            null_mut(),
+            null_mut(),
+        );
+        if status.0 != 0 || bbox.Height <= 0.0 {
+            return None;
+        }
+        bbox.Height
+    };
+    let widths = text.split('\n').map(|l| font.width(g.g, l)).collect();
+    Some(crate::draw::TextLayout { widths, line_h })
 }
 
 unsafe fn add_round_rect(path: *mut GpPath, x: f32, y: f32, w: f32, h: f32, r: f32) {
@@ -916,6 +1121,44 @@ pub fn preview(path: &std::path::Path) -> bool {
         }
     }
     blit(&arrows, 40, 400);
+
+    // pen, the three outlines, text with the caret
+    let shapes = Art::new(420, 200);
+    if let Some(g) = shapes.graphics() {
+        use crate::draw::{Outline, Shape};
+        let tools = crate::config::Tools::default();
+        let width = crate::draw::stroke_width(tools.rect_width);
+        let mut pen = Shape::pen((20.0, 150.0), color_argb("#22C55E"), width);
+        let mut dirty = Vec::new();
+        for i in 1..=60 {
+            let t = i as f32 / 60.0;
+            let p = (20.0 + t * 120.0, 150.0 - (t * 9.0).sin() * 25.0 - t * 40.0);
+            pen.drag_to(p, &mut dirty);
+        }
+        pen.paint(&g, 0.0, 0.0);
+        for (i, kind) in [Outline::Rect, Outline::Round, Outline::Ellipse]
+            .into_iter()
+            .enumerate()
+        {
+            let x = 170.0 + i as f32 * 80.0;
+            Shape::frame(
+                (x, 20.0),
+                (x + 64.0, 70.0),
+                kind,
+                color_argb("#E11D1D"),
+                width,
+            )
+            .paint(&g, 0.0, 0.0);
+        }
+        let size = crate::draw::text_size(tools.text_size);
+        let mut text = Shape::text((170.0, 100.0), color_argb("#FFE000"), size);
+        text.set_text("Текст, Ag 123\nвторая строка ".into());
+        text.paint(&g, 0.0, 0.0);
+        if let Some((x, y, w, h)) = text.caret() {
+            g.fill_rect(x.round(), y.round(), w, h.round(), color_argb("#FFE000"));
+        }
+    }
+    blit(&shapes, 560, 400);
 
     let img = image::RgbaImage::from_raw(w as u32, h as u32, out).unwrap();
     image::save_buffer(

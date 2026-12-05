@@ -23,7 +23,7 @@ main.rs ── message loop, hidden main window, tray menu, single instance
 | `app.rs` | The app state: hotkey registration and retry, the overlay window, selection, beam, panel and palette hit testing, the active tool and its shapes, undo, copy, save, cancel |
 | `beam.rs` | The beam geometry, painting the dimmed screen, the beam and the bright selection into the back buffer, `--beam-preview` |
 | `ui.rs` | GDI+ drawing: the panel, the palette, the size label, the vector panel icons |
-| `draw.rs` | Drawing tools and their shapes (the arrow): geometry, bounds, painting |
+| `draw.rs` | Drawing tools and their shapes (arrow, pen, rectangle, text): geometry, bounds, painting |
 | `capture.rs` | One GDI snapshot of the whole virtual screen |
 | `clipboard.rs` | Puts the image on the clipboard as `CF_DIB` and as the registered `PNG` format, with retries |
 | `storage.rs` | PNG encoding, file names, the Downloads folder |
@@ -43,7 +43,7 @@ main.rs ── message loop, hidden main window, tray menu, single instance
 4. The panel, the palette and the size label are layers drawn into that same window, not separate windows: no flicker, no extra topmost windows, nothing in Alt+Tab. Their sizes are logical pixels times `GetDpiForSystem() / 96`.
 5. The beam is a light cone from just outside the far top corner of the screen. Its edges touch the outer corners of the selection, and it ends at the selection. It has no image of its own: every frame computes the light on a 4 px grid and blends it straight into the back buffer with integer math, about 4 ms at 2520 × 1680.
 6. Copy and save crop the snapshot, not the screen, so the overlay never ends up in the picture.
-7. Shapes are vectors in overlay pixels. On screen they are painted with GDI+ over the repainted areas, cut to the selection; while dragging, only the old and new bounds of the shape are repainted. Copy and save draw the same shapes over a crop of the snapshot.
+7. Shapes are vectors in overlay pixels. On screen they are painted with GDI+ over the repainted areas, cut to the selection; while dragging, only the old and new bounds of the shape are repainted, for the pen only the new segment. Text is drawn as glyph outlines (Segoe UI), so it looks the same on screen and in the file; the text being typed is kept apart and joins the shapes when typing ends. Copy and save draw the same shapes over a crop of the snapshot.
 
 Overlay states: Armed (dimmed) → Selecting (dragging) → Selected (panel) ⇄ Palette; dragging inside the selection goes through Moving back to Selected, or through Drawing when a tool is on; Done or cancel returns to idle with only the tray icon.
 

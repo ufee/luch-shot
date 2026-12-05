@@ -7,9 +7,11 @@
 | PrtScn | Capture an area | Anywhere |
 | Enter | Copy the selection to the clipboard | Overlay |
 | Ctrl S | Save the selection as PNG | Overlay |
-| Ctrl Z | Remove the last arrow | Overlay |
-| Esc | Close the palette, otherwise cancel | Overlay |
-| 1 … 9, 0 | Pick a color | Overlay |
+| Ctrl Z | Remove the text being typed, otherwise the last shape | Overlay |
+| Esc | Close the palette, end the text being typed, otherwise cancel | Overlay |
+| Enter, Backspace | New line, erase (while typing text) | Overlay |
+| Ctrl Enter | Copy, also while typing text | Overlay |
+| 1 … 9, 0 | Pick a color, except while typing text | Overlay |
 
 Mouse:
 
@@ -20,5 +22,6 @@ Mouse:
 | Drag in the overlay | Select an area; outside the panel, starts a new selection |
 | Right click while selecting | Cancel |
 | Click on the color square | Open or close the palette |
-| Click on **Arrow** | Turn the tool on or off |
-| Drag inside the selection with **Arrow** on | Draw an arrow |
+| Click on **Arrow**, **Pen**, **Rectangle** or **Text** | Turn the tool on or off |
+| Drag inside the selection with a tool on | Draw an arrow, a line or a rectangle |
+| Click inside the selection with **Text** on | Start a text |
