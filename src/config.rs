@@ -12,6 +12,8 @@ pub struct Tools {
     pub shape: String,
     pub pencil_width: u8,
     pub arrow_width: u8,
+    /// The arrow tool draws a head; without it, a plain line.
+    pub arrow_head: bool,
     pub rect_width: u8,
     pub text_size: u8,
 }
@@ -22,6 +24,7 @@ impl Default for Tools {
             shape: "rect".into(),
             pencil_width: 2,
             arrow_width: 2,
+            arrow_head: true,
             rect_width: 2,
             text_size: 16,
         }

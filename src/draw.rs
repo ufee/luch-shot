@@ -1,6 +1,7 @@
 //! Drawing over the selection: tools and the shapes they leave, in overlay pixels.
 
 use crate::capture::Rect;
+use crate::config::Tools;
 use crate::ui::{self, Canvas};
 
 /// A stroke width from the config (`tools.*_width`), in logical pixels: a broken
@@ -13,6 +14,33 @@ pub fn stroke_width(config: u8) -> f32 {
 pub fn text_size(config: u8) -> f32 {
     f32::from(config.clamp(8, 96))
 }
+
+/// The variants of each tool's options popover, in their order there.
+const ARROW_VARIANTS: [Variant; 4] = [
+    Variant::Arrow {
+        head: true,
+        width: 2,
+    },
+    Variant::Arrow {
+        head: true,
+        width: 4,
+    },
+    Variant::Arrow {
+        head: false,
+        width: 2,
+    },
+    Variant::Arrow {
+        head: false,
+        width: 4,
+    },
+];
+const PEN_VARIANTS: [Variant; 3] = [Variant::Pen(2), Variant::Pen(4), Variant::Pen(8)];
+const RECT_VARIANTS: [Variant; 3] = [
+    Variant::Rect(Outline::Rect),
+    Variant::Rect(Outline::Round),
+    Variant::Rect(Outline::Ellipse),
+];
+const TEXT_VARIANTS: [Variant; 3] = [Variant::Text(16), Variant::Text(24), Variant::Text(36)];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -42,6 +70,62 @@ impl Tool {
             _ => None,
         }
     }
+
+    /// The variants offered by the tool's options popover, in their order there.
+    pub fn variants(self) -> &'static [Variant] {
+        match self {
+            Tool::Arrow => &ARROW_VARIANTS,
+            Tool::Pen => &PEN_VARIANTS,
+            Tool::Rect => &RECT_VARIANTS,
+            Tool::Text => &TEXT_VARIANTS,
+        }
+    }
+
+    /// The index of the variant the config holds; a size set by hand goes to the
+    /// nearest one.
+    pub fn variant_index(self, tools: &Tools) -> usize {
+        let off = |step: u8, value: u8| u32::from(step.abs_diff(value));
+        let distance = |v: &Variant| match *v {
+            Variant::Arrow { head, width } => {
+                u32::from(head != tools.arrow_head) * 1000 + off(width, tools.arrow_width)
+            }
+            Variant::Pen(width) => off(width, tools.pencil_width),
+            Variant::Rect(kind) => u32::from(kind != Outline::from_config(&tools.shape)),
+            Variant::Text(size) => off(size, tools.text_size),
+        };
+        let variants = self.variants();
+        (0..variants.len())
+            .min_by_key(|&i| distance(&variants[i]))
+            .unwrap_or(0)
+    }
+}
+
+/// A look of a tool, picked in its options popover; sizes in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Variant {
+    /// An arrow, or a plain line without the head.
+    Arrow { head: bool, width: u8 },
+    /// The pen's width.
+    Pen(u8),
+    /// The rectangle tool's outline.
+    Rect(Outline),
+    /// The text size.
+    Text(u8),
+}
+
+impl Variant {
+    /// Stores the variant in the config.
+    pub fn apply(self, tools: &mut Tools) {
+        match self {
+            Variant::Arrow { head, width } => {
+                tools.arrow_head = head;
+                tools.arrow_width = width;
+            }
+            Variant::Pen(width) => tools.pencil_width = width,
+            Variant::Rect(kind) => tools.shape = kind.config_name().into(),
+            Variant::Text(size) => tools.text_size = size,
+        }
+    }
 }
 
 /// The outline the rectangle tool draws (`tools.shape`).
@@ -59,6 +143,15 @@ impl Outline {
             "ellipse" => Outline::Ellipse,
             "round" | "rounded" => Outline::Round,
             _ => Outline::Rect,
+        }
+    }
+
+    /// The `tools.shape` value of the outline.
+    pub fn config_name(self) -> &'static str {
+        match self {
+            Outline::Rect => "rect",
+            Outline::Ellipse => "ellipse",
+            Outline::Round => "round",
         }
     }
 }
@@ -81,12 +174,13 @@ pub struct TextLayout {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
-    /// A line from `from` with a filled head at `to`.
+    /// A line from `from` to `to`, with a filled head at `to` if `head`.
     Arrow {
         from: Pt,
         to: Pt,
         color: u32,
         width: f32,
+        head: bool,
     },
     /// A freehand line through `points`; `lo` and `hi` are their bounding box.
     Pen {
@@ -165,12 +259,13 @@ fn frame_box(from: Pt, to: Pt) -> (f32, f32, f32, f32) {
 }
 
 impl Shape {
-    pub fn arrow(from: Pt, to: Pt, color: u32, width: f32) -> Shape {
+    pub fn arrow(from: Pt, to: Pt, color: u32, width: f32, head: bool) -> Shape {
         Shape::Arrow {
             from,
             to,
             color,
             width,
+            head,
         }
     }
 
@@ -229,6 +324,23 @@ impl Shape {
                 };
             }
             *text = value;
+        }
+    }
+
+    /// Changes the size of a text shape, keeping the middle of its first line in place.
+    pub fn set_text_size(&mut self, value: f32) {
+        let (old_h, text) = match self {
+            Shape::Text {
+                size, layout, text, ..
+            } => {
+                *size = value;
+                (layout.line_h, std::mem::take(text))
+            }
+            _ => return,
+        };
+        self.set_text(text);
+        if let Shape::Text { at, layout, .. } = self {
+            at.1 = (at.1 + (old_h - layout.line_h) / 2.0).round();
         }
     }
 
@@ -352,7 +464,13 @@ impl Shape {
                 to,
                 color,
                 width,
+                head,
             } => {
+                if !head {
+                    let (s0, s1) = (at(*from), at(*to));
+                    g.line(s0.0, s0.1, s1.0, s1.1, *color, *width);
+                    return;
+                }
                 let Some(a) = arrow_geom(*from, *to, *width) else {
                     return;
                 };
@@ -434,7 +552,7 @@ mod tests {
                 (tip.0 - to.0).hypot(tip.1 - to.1) <= width,
                 "tip near the cursor"
             );
-            let r = Shape::arrow(from, to, 0, width).bounds();
+            let r = Shape::arrow(from, to, 0, width, true).bounds();
             for p in a.head.into_iter().chain([a.shaft.0, a.shaft.1]) {
                 // the outline and the caps reach half a stroke further
                 let pad = width / 2.0;
@@ -456,9 +574,55 @@ mod tests {
 
     #[test]
     fn a_click_leaves_no_arrow() {
-        assert!(!Shape::arrow((5.0, 5.0), (6.0, 6.0), 0, 3.0).is_visible());
-        assert!(Shape::arrow((5.0, 5.0), (25.0, 5.0), 0, 3.0).is_visible());
+        for head in [true, false] {
+            assert!(!Shape::arrow((5.0, 5.0), (6.0, 6.0), 0, 3.0, head).is_visible());
+            assert!(Shape::arrow((5.0, 5.0), (25.0, 5.0), 0, 3.0, head).is_visible());
+        }
         assert!(arrow_geom((1.0, 1.0), (1.0, 1.0), 3.0).is_none());
+    }
+
+    #[test]
+    fn variants_round_trip_through_the_config() {
+        for tool in [Tool::Arrow, Tool::Pen, Tool::Rect, Tool::Text] {
+            let mut tools = Tools::default();
+            assert_eq!(tool.variant_index(&tools), 0, "{tool:?}: the default first");
+            for (i, v) in tool.variants().iter().enumerate() {
+                v.apply(&mut tools);
+                assert_eq!(tool.variant_index(&tools), i, "{tool:?}: {v:?}");
+            }
+        }
+        // a size set by hand picks the nearest step, the arrow keeps its head
+        let mut tools = Tools {
+            arrow_head: false,
+            arrow_width: 9,
+            pencil_width: 5,
+            shape: "rounded".into(),
+            text_size: 30,
+            ..Tools::default()
+        };
+        assert_eq!(Tool::Arrow.variant_index(&tools), 3);
+        assert_eq!(Tool::Pen.variant_index(&tools), 1);
+        assert_eq!(Tool::Rect.variant_index(&tools), 1);
+        assert_eq!(Tool::Text.variant_index(&tools), 1);
+        tools.arrow_width = 1;
+        assert_eq!(Tool::Arrow.variant_index(&tools), 2);
+        Variant::Rect(Outline::Ellipse).apply(&mut tools);
+        assert_eq!(Outline::from_config(&tools.shape), Outline::Ellipse);
+    }
+
+    #[test]
+    fn text_size_change_keeps_the_text_and_its_first_line() {
+        let mut shape = Shape::text((10.0, 100.0), 0, 16.0);
+        shape.set_text("ab\ncd".into());
+        let mid = |s: &Shape| match s {
+            Shape::Text { at, layout, .. } => at.1 + layout.line_h / 2.0,
+            _ => unreachable!(),
+        };
+        let before = mid(&shape);
+        shape.set_text_size(36.0);
+        assert_eq!(shape.text_value(), Some("ab\ncd"));
+        assert!((mid(&shape) - before).abs() <= 1.0);
+        assert!(matches!(shape, Shape::Text { size, .. } if size == 36.0));
     }
 
     #[test]

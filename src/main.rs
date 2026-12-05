@@ -334,7 +334,8 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             LRESULT(0)
         }
         WM_RBUTTONDOWN => {
-            app::with_app(|a| a.on_right_click());
+            let (x, y) = point_from(lp);
+            app::with_app(|a| a.on_right_click(x, y));
             LRESULT(0)
         }
         WM_KEYDOWN => {

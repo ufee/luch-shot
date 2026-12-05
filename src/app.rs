@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::beam::{self, Beam};
 use crate::capture::{self, Frame, Rect};
 use crate::config::{Config, Tools};
-use crate::draw::{self, Outline, Shape, Tool};
+use crate::draw::{self, Outline, Shape, Tool, Variant};
 use crate::log;
 use crate::storage;
 use crate::tray::{self, Tray};
@@ -71,6 +71,15 @@ pub enum Mode {
     Drawing,
     Selected,
     Palette,
+    /// The options popover of a tool is open (a right click on its panel button).
+    Options,
+}
+
+impl Mode {
+    /// The panel is up and takes clicks: a popover may hang next to it.
+    fn panel_ready(self) -> bool {
+        matches!(self, Mode::Selected | Mode::Palette | Mode::Options)
+    }
 }
 
 /// The mouse cursor over the overlay.
@@ -354,6 +363,11 @@ pub struct Overlay {
     pub swatch_hover: Option<usize>,
     pub panel_pos: (i32, i32),
     pub palette_pos: (i32, i32),
+    /// The tool whose options popover is open (`Mode::Options`), where it is and the
+    /// variant under the mouse.
+    options_tool: Tool,
+    options_pos: (i32, i32),
+    option_hover: Option<usize>,
     pub m: Metrics,
     /// Draw the beam (the `beam` config key).
     beam_on: bool,
@@ -382,6 +396,7 @@ pub struct Overlay {
     surrogate: Option<u16>,
     panel_art: Option<(Option<usize>, Option<usize>, u32, Art)>,
     palette_art: Option<(usize, Art)>,
+    options_art: Option<(Tool, usize, Option<usize>, Art)>,
     label_art: Option<(String, Art)>,
 }
 
@@ -413,6 +428,9 @@ impl Overlay {
             swatch_hover: None,
             panel_pos: (0, 0),
             palette_pos: (0, 0),
+            options_tool: Tool::Arrow,
+            options_pos: (0, 0),
+            option_hover: None,
             m: Metrics::new(dpi),
             beam_on,
             edges: Edges::default(),
@@ -430,6 +448,7 @@ impl Overlay {
             surrogate: None,
             panel_art: None,
             palette_art: None,
+            options_art: None,
             label_art: None,
         })
     }
@@ -458,11 +477,32 @@ impl Overlay {
             w: self.m.pal_w() + am * 2,
             h: self.m.pal_h() + am * 2,
         });
+        let r = self.options_rect();
+        self.marks.push(grow(r, pm));
         self.invalidate();
     }
 
+    /// The options popover of `options_tool`, at `options_pos`.
+    fn options_rect(&self) -> Rect {
+        let (x, y) = self.options_pos;
+        Rect {
+            x,
+            y,
+            w: self.m.opt_w(self.options_tool.variants().len()),
+            h: self.m.panel_h(),
+        }
+    }
+
+    /// Closes the open palette or options popover.
+    fn close_popup(&mut self) {
+        self.mode = Mode::Selected;
+        self.swatch_hover = None;
+        self.option_hover = None;
+        self.mark_ui();
+    }
+
     fn begin_select(&mut self, x: i32, y: i32) {
-        if matches!(self.mode, Mode::Selected | Mode::Palette) {
+        if self.mode.panel_ready() {
             self.mark_ui();
         }
         // a new selection starts a new picture
@@ -495,6 +535,7 @@ impl Overlay {
         self.anchor = (x - sel.x, y - sel.y);
         self.hover = None;
         self.swatch_hover = None;
+        self.option_hover = None;
         unsafe {
             SetCapture(self.hwnd);
         }
@@ -532,6 +573,7 @@ impl Overlay {
         self.resize_from = sel;
         self.hover = None;
         self.swatch_hover = None;
+        self.option_hover = None;
         unsafe {
             SetCapture(self.hwnd);
         }
@@ -560,7 +602,7 @@ impl Overlay {
         let p = (x as f32 + 0.5, y as f32 + 0.5);
         let width = |config: u8| self.m.f(draw::stroke_width(config));
         self.draft = Some(match tool {
-            Tool::Arrow => Shape::arrow(p, p, color, width(tools.arrow_width)),
+            Tool::Arrow => Shape::arrow(p, p, color, width(tools.arrow_width), tools.arrow_head),
             Tool::Pen => Shape::pen(p, color, width(tools.pencil_width)),
             Tool::Rect => Shape::frame(
                 p,
@@ -731,7 +773,7 @@ impl Overlay {
     }
 
     fn hit_panel(&self, x: i32, y: i32) -> Option<usize> {
-        if !matches!(self.mode, Mode::Selected | Mode::Palette) {
+        if !self.mode.panel_ready() {
             return None;
         }
         let (px, py) = self.panel_pos;
@@ -748,10 +790,13 @@ impl Overlay {
         None
     }
 
-    /// The point is over the panel or the open palette, buttons or not.
+    /// The point is over the panel or the open palette or popover, buttons or not.
     fn on_ui(&self, x: i32, y: i32) -> bool {
-        if !matches!(self.mode, Mode::Selected | Mode::Palette) {
+        if !self.mode.panel_ready() {
             return false;
+        }
+        if self.mode == Mode::Options && contains(self.options_rect(), x, y) {
+            return true;
         }
         let (px, py) = self.panel_pos;
         let panel = Rect {
@@ -785,6 +830,43 @@ impl Overlay {
             }
         }
         None
+    }
+
+    /// The variant button of the open options popover under the point.
+    fn hit_options(&self, x: i32, y: i32) -> Option<usize> {
+        if self.mode != Mode::Options {
+            return None;
+        }
+        let r = self.options_rect();
+        if !contains(r, x, y) {
+            return None;
+        }
+        (0..self.options_tool.variants().len()).find(|&i| {
+            let (bx, by, bw, bh) = ui::options_button_rect(self.m, i);
+            contains(
+                Rect {
+                    x: r.x + bx,
+                    y: r.y + by,
+                    w: bw,
+                    h: bh,
+                },
+                x,
+                y,
+            )
+        })
+    }
+
+    fn ensure_options(&mut self, tools: &Tools) {
+        let tool = self.options_tool;
+        let key = (tool, tool.variant_index(tools), self.option_hover);
+        let stale = match &self.options_art {
+            Some((t, a, h, _)) => (*t, *a, *h) != key,
+            None => true,
+        };
+        if stale {
+            let art = ui::render_options(tool.variants(), key.1, key.2, self.m);
+            self.options_art = Some((key.0, key.1, key.2, art));
+        }
     }
 
     fn ensure_panel(&mut self, color: u32) {
@@ -835,7 +917,7 @@ impl Overlay {
     }
 
     /// Draws the frame and returns the areas that must be copied to the screen.
-    fn compose(&mut self, color: u32, selected: usize) -> Vec<Rect> {
+    fn compose(&mut self, color: u32, selected: usize, tools: &Tools) -> Vec<Rect> {
         let full = Rect {
             x: 0,
             y: 0,
@@ -950,7 +1032,7 @@ impl Overlay {
                     }
                 }
 
-                if matches!(self.mode, Mode::Selected | Mode::Palette | Mode::Drawing) {
+                if self.mode.panel_ready() || self.mode == Mode::Drawing {
                     self.ensure_panel(color);
                     if let Some((_, _, _, art)) = &self.panel_art {
                         let (px, py) = self.panel_pos;
@@ -962,6 +1044,14 @@ impl Overlay {
                         if let Some((_, art)) = &self.palette_art {
                             let (px, py) = self.palette_pos;
                             let margin = self.m.pal_margin();
+                            g.draw_image(art.bmp, px - margin, py - margin, art.w, art.h);
+                        }
+                    }
+                    if self.mode == Mode::Options {
+                        self.ensure_options(tools);
+                        if let Some((_, _, _, art)) = &self.options_art {
+                            let (px, py) = self.options_pos;
+                            let margin = self.m.panel_margin();
                             g.draw_image(art.bmp, px - margin, py - margin, art.w, art.h);
                         }
                     }
@@ -1043,6 +1133,8 @@ enum Action {
     TogglePalette,
     Pick(usize),
     Tool(Tool),
+    /// A variant in the open options popover.
+    Variant(usize),
     Undo,
 }
 
@@ -1078,17 +1170,39 @@ fn panel_position(sel: Rect, screen: Rect, m: Metrics) -> (i32, i32) {
 }
 
 fn palette_position(panel: (i32, i32), sel: Rect, screen: Rect, m: Metrics) -> (i32, i32) {
-    let (w, h) = (m.pal_w(), m.pal_h());
+    let size = (m.pal_w(), m.pal_h());
+    popup_position(panel, 4, size, m.px(6.0), sel, screen, m)
+}
 
-    // centered above the color picker button
-    let (bx, _, bw, _) = ui::panel_button_rect(m, 4);
+/// The options popover of `tool`, over its panel button like the palette.
+fn options_position(
+    tool: Tool,
+    panel: (i32, i32),
+    sel: Rect,
+    screen: Rect,
+    m: Metrics,
+) -> (i32, i32) {
+    let size = (m.opt_w(tool.variants().len()), m.panel_h());
+    popup_position(panel, tool.button(), size, m.px(8.0), sel, screen, m)
+}
+
+/// A popup of `size` centered over panel button `button`, `gap` away from the panel.
+fn popup_position(
+    panel: (i32, i32),
+    button: usize,
+    (w, h): (i32, i32),
+    gap: i32,
+    sel: Rect,
+    screen: Rect,
+    m: Metrics,
+) -> (i32, i32) {
+    let (bx, _, bw, _) = ui::panel_button_rect(m, button);
     let center = panel.0 + bx + bw / 2;
     let x = fit(center - w / 2, w, screen.x, screen.w);
 
     // next to the panel, on the selection's side: above a panel under the selection
     // (bottom edges match), below a panel above it (top edges match); flips if it
     // does not fit on the monitor
-    let gap = m.px(6.0);
     let above = panel.1 - gap - h;
     let below = panel.1 + m.panel_h() + gap;
     let (first, second) = if panel.1 + m.panel_h() <= sel.y {
@@ -1226,7 +1340,7 @@ impl App {
     pub fn selection(&self) -> Option<Rect> {
         let overlay = self.overlay.as_ref()?;
         match overlay.mode {
-            Mode::Selected | Mode::Palette => overlay.sel,
+            m if m.panel_ready() => overlay.sel,
             _ => None,
         }
     }
@@ -1368,8 +1482,9 @@ impl App {
         };
         match overlay.mode {
             Mode::Palette => overlay.mode = Mode::Selected,
-            Mode::Selected => {
+            Mode::Selected | Mode::Options => {
                 overlay.mode = Mode::Palette;
+                overlay.option_hover = None;
                 overlay.swatch_hover = None;
                 if let Some(sel) = overlay.sel {
                     let screen = overlay.screen_of(sel);
@@ -1380,6 +1495,53 @@ impl App {
             _ => {}
         }
         overlay.mark_ui();
+    }
+
+    /// Opens the options popover of `tool`, or closes it if it is already open.
+    fn toggle_options(&mut self, tool: Tool) {
+        let Some(overlay) = self.overlay.as_mut() else {
+            return;
+        };
+        if overlay.mode == Mode::Options && overlay.options_tool == tool {
+            overlay.close_popup();
+            return;
+        }
+        let Some(sel) = overlay.sel else { return };
+        // the old popover (or palette) area is repainted away
+        overlay.mark_ui();
+        let screen = overlay.screen_of(sel);
+        overlay.mode = Mode::Options;
+        overlay.options_tool = tool;
+        overlay.options_pos = options_position(tool, overlay.panel_pos, sel, screen, overlay.m);
+        overlay.swatch_hover = None;
+        overlay.option_hover = None;
+        overlay.hover = None;
+        overlay.mark_ui();
+    }
+
+    /// Applies a variant of the open popover's tool, remembers it and takes the tool.
+    fn pick_variant(&mut self, index: usize) {
+        let Some(overlay) = self.overlay.as_mut() else {
+            return;
+        };
+        let tool = overlay.options_tool;
+        if let Some(variant) = tool.variants().get(index) {
+            variant.apply(&mut self.cfg.tools);
+            if let Err(e) = self.cfg.save() {
+                log::warn(&format!("конфиг: {e}"));
+            }
+            log::info(&format!("{tool:?}: вариант {variant:?}"));
+            // the text being typed takes the new size at once
+            if let Variant::Text(size) = *variant
+                && let Some(shape) = overlay.typing.as_mut()
+            {
+                overlay.marks.push(shape.bounds());
+                shape.set_text_size(overlay.m.f(draw::text_size(size)));
+                overlay.marks.push(shape.bounds());
+            }
+        }
+        overlay.tool = Some(tool);
+        overlay.close_popup();
     }
 
     /// Selects the tool, or puts it down if it is already selected.
@@ -1395,7 +1557,7 @@ impl App {
     /// Removes the last shape (the "undo" button, Ctrl+Z).
     pub fn undo(&mut self) {
         if let Some(overlay) = self.overlay.as_mut()
-            && matches!(overlay.mode, Mode::Selected | Mode::Palette)
+            && overlay.mode.panel_ready()
             && overlay.undo()
         {
             log::info("рисование: отменена последняя фигура");
@@ -1413,8 +1575,8 @@ impl App {
             Mode::Moving => Cursor::Move,
             Mode::Resizing => overlay.edges.cursor(),
             Mode::Drawing => Cursor::Cross,
-            Mode::Selected | Mode::Palette => {
-                if overlay.hit_palette(x, y).is_some() {
+            Mode::Selected | Mode::Palette | Mode::Options => {
+                if overlay.hit_palette(x, y).is_some() || overlay.hit_options(x, y).is_some() {
                     return Cursor::Hand;
                 }
                 if let Some(index) = overlay.hit_panel(x, y) {
@@ -1473,6 +1635,13 @@ impl App {
                     overlay.mark_ui();
                 }
             }
+            Mode::Options => {
+                let hover = overlay.hit_options(x, y);
+                if hover != overlay.option_hover {
+                    overlay.option_hover = hover;
+                    overlay.mark_ui();
+                }
+            }
             Mode::Armed => {}
         }
     }
@@ -1483,27 +1652,28 @@ impl App {
             let Some(overlay) = self.overlay.as_mut() else {
                 return;
             };
-            if overlay.mode == Mode::Palette {
+            if matches!(overlay.mode, Mode::Palette | Mode::Options) {
                 if let Some(index) = overlay.hit_palette(x, y) {
                     Some(Action::Pick(index))
+                } else if let Some(index) = overlay.hit_options(x, y) {
+                    Some(Action::Variant(index))
                 } else if let Some(index) = overlay.hit_panel(x, y) {
-                    // click on the panel: the palette closes, the button fires.
-                    // a repeated click on the swatch only closes it.
-                    overlay.mode = Mode::Selected;
-                    overlay.swatch_hover = None;
-                    overlay.mark_ui();
-                    if index == 4 {
+                    // click on the panel: the popup closes, the button fires.
+                    // a repeated click on the swatch only closes the palette.
+                    let palette = overlay.mode == Mode::Palette;
+                    overlay.close_popup();
+                    if palette && index == 4 {
                         None
                     } else {
                         panel_action(index)
                     }
                 } else {
-                    // a click outside the palette closes it; no selection starts,
+                    // a click outside the popup closes it; no selection starts,
                     // but a press on the selection moves or resizes it
                     overlay.swatch_hover = None;
+                    overlay.option_hover = None;
                     if overlay.on_ui(x, y) || !overlay.grab_selection(x, y) {
-                        overlay.mode = Mode::Selected;
-                        overlay.mark_ui();
+                        overlay.close_popup();
                     }
                     None
                 }
@@ -1544,6 +1714,7 @@ impl App {
             Some(Action::TogglePalette) => self.toggle_palette(),
             Some(Action::Pick(index)) => self.pick_color(index),
             Some(Action::Tool(tool)) => self.toggle_tool(tool),
+            Some(Action::Variant(index)) => self.pick_variant(index),
             Some(Action::Undo) => self.undo(),
             None => {}
         }
@@ -1594,7 +1765,23 @@ impl App {
         }
     }
 
-    pub fn on_right_click(&mut self) {
+    /// A right click on a tool's panel button opens its options; with a popup open, a
+    /// right click elsewhere closes it; otherwise it cancels the capture.
+    pub fn on_right_click(&mut self, x: i32, y: i32) {
+        if let Some(overlay) = self.overlay.as_mut()
+            && overlay.mode.panel_ready()
+        {
+            if let Some(index) = overlay.hit_panel(x, y) {
+                if let Some(tool) = Tool::from_button(index) {
+                    self.toggle_options(tool);
+                }
+                return;
+            }
+            if overlay.mode != Mode::Selected {
+                overlay.close_popup();
+                return;
+            }
+        }
         self.cancel("правый клик");
     }
 
@@ -1604,10 +1791,11 @@ impl App {
         let typing = self.is_typing();
         match vk {
             v if v == VK_ESCAPE.0 as u32 => {
-                let palette_open =
-                    matches!(self.overlay.as_ref().map(|o| o.mode), Some(Mode::Palette));
-                if palette_open {
-                    self.toggle_palette();
+                // an open popup closes first, the text being typed stays
+                if let Some(overlay) = self.overlay.as_mut()
+                    && matches!(overlay.mode, Mode::Palette | Mode::Options)
+                {
+                    overlay.close_popup();
                 } else if typing {
                     self.commit_text();
                 } else {
@@ -1638,7 +1826,7 @@ impl App {
         let Some(overlay) = self.overlay.as_mut() else {
             return;
         };
-        let dirty = overlay.compose(color, selected);
+        let dirty = overlay.compose(color, selected, &self.cfg.tools);
         let mut drawn = 0u64;
         unsafe {
             let mut paint = PAINTSTRUCT::default();
@@ -1985,5 +2173,58 @@ mod tests {
         assert_eq!(py, screen.y);
         let (_, ay) = palette_position((px, py), screen, screen, m);
         assert_eq!(ay, py + m.panel_h() + gap);
+    }
+
+    #[test]
+    fn tool_options_hang_over_their_button() {
+        let screen = Rect {
+            x: -1920,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        };
+        let tool = Tool::Arrow;
+        for dpi in [96, 144] {
+            let m = Metrics::new(dpi);
+            let (w, h, gap) = (m.opt_w(tool.variants().len()), m.panel_h(), m.px(8.0));
+            let (bx, _, bw, _) = ui::panel_button_rect(m, tool.button());
+            let center = |x: i32| x + w / 2;
+
+            // panel under the selection: the popover above it, centered on the button
+            let sel = Rect {
+                x: -1400,
+                y: 300,
+                w: 700,
+                h: 400,
+            };
+            let (px, py) = panel_position(sel, screen, m);
+            let (ox, oy) = options_position(tool, (px, py), sel, screen, m);
+            assert_eq!(oy + h + gap, py);
+            assert!((center(ox) - (px + bx + bw / 2)).abs() <= 1);
+
+            // selection down to the screen's bottom: the panel above it, the popover
+            // below the panel, inside the selection
+            let sel = Rect { h: 780, ..sel };
+            let (px, py) = panel_position(sel, screen, m);
+            assert!(py + m.panel_h() <= sel.y);
+            let (_, oy) = options_position(tool, (px, py), sel, screen, m);
+            assert_eq!(oy, py + m.panel_h() + gap);
+
+            // full-screen selection: the panel pinned to the top, the popover below it
+            let (px, py) = panel_position(screen, screen, m);
+            let (_, oy) = options_position(tool, (px, py), screen, screen, m);
+            assert_eq!(oy, py + m.panel_h() + gap);
+
+            // a selection at the left edge: the popover stays on the monitor
+            let sel = Rect {
+                x: screen.x,
+                y: 300,
+                w: 120,
+                h: 200,
+            };
+            let (px, py) = panel_position(sel, screen, m);
+            let (ox, _) = options_position(tool, (px, py), sel, screen, m);
+            assert!(ox >= screen.x && ox + w <= screen.x + screen.w);
+        }
     }
 }
