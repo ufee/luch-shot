@@ -618,6 +618,11 @@ impl Overlay {
                 self.begin_text(x, y, color, tools);
                 return;
             }
+            Tool::Steps => {
+                self.place_step(p, color);
+                return;
+            }
+            Tool::Mosaic => Shape::mosaic(p, self.m.px(draw::MOSAIC_BLOCK)),
         });
         self.mode = Mode::Drawing;
         unsafe {
@@ -631,9 +636,26 @@ impl Overlay {
         };
         let before = self.marks.len();
         shape.drag_to((x as f32 + 0.5, y as f32 + 0.5), &mut self.marks);
+        // a mosaic takes the colors of the blocks it newly covers
+        shape.sample(self.base.as_slice(), self.base.w, self.base.h);
         if self.marks.len() != before {
             self.invalidate();
         }
+    }
+
+    /// Puts the next step number at `p`: one more than the steps already drawn, so
+    /// undo takes the count back.
+    fn place_step(&mut self, p: draw::Pt, color: u32) {
+        self.commit_text();
+        let steps = self
+            .shapes
+            .iter()
+            .filter(|s| matches!(s, Shape::Step { .. }))
+            .count();
+        let shape = Shape::step(p, steps as u32 + 1, color, self.m.f(draw::STEP_DIAMETER));
+        self.marks.push(shape.bounds());
+        self.shapes.push(shape);
+        self.invalidate();
     }
 
     /// Ends the text being typed and starts a new one with the caret at `(x, y)`.
@@ -784,7 +806,7 @@ impl Overlay {
             return None;
         }
         let (lx, ly) = (x - px, y - py);
-        for i in 0..9 {
+        for i in 0..ui::PANEL_BUTTONS {
             let (bx, by, bw, bh) = ui::panel_button_rect(self.m, i);
             if lx >= bx && ly >= by && lx < bx + bw && ly < by + bh {
                 return Some(i);
@@ -1153,11 +1175,11 @@ fn panel_action(index: usize) -> Option<Action> {
         return Some(Action::Tool(tool));
     }
     match index {
-        4 => Some(Action::TogglePalette),
-        5 => Some(Action::Undo),
-        6 => Some(Action::Save),
-        7 => Some(Action::Copy),
-        8 => Some(Action::Cancel),
+        ui::BTN_COLOR => Some(Action::TogglePalette),
+        ui::BTN_UNDO => Some(Action::Undo),
+        ui::BTN_SAVE => Some(Action::Save),
+        ui::BTN_COPY => Some(Action::Copy),
+        ui::BTN_CLOSE => Some(Action::Cancel),
         _ => None,
     }
 }
@@ -1181,7 +1203,7 @@ fn panel_position(sel: Rect, screen: Rect, m: Metrics) -> (i32, i32) {
 
 fn palette_position(panel: (i32, i32), sel: Rect, screen: Rect, m: Metrics) -> (i32, i32) {
     let size = (m.pal_w(), m.pal_h());
-    popup_position(panel, 4, size, m.px(6.0), sel, screen, m)
+    popup_position(panel, ui::BTN_COLOR, size, m.px(6.0), sel, screen, m)
 }
 
 /// The options popover of `tool`, over its panel button like the palette.
@@ -1598,8 +1620,8 @@ impl App {
                 }
                 if let Some(index) = overlay.hit_panel(x, y) {
                     let active = match index {
-                        5 => !overlay.shapes.is_empty() || overlay.typing.is_some(),
-                        i => Tool::from_button(i).is_some() || matches!(i, 4 | 6 | 7 | 8),
+                        ui::BTN_UNDO => !overlay.shapes.is_empty() || overlay.typing.is_some(),
+                        i => i < ui::PANEL_BUTTONS,
                     };
                     return if active { Cursor::Hand } else { Cursor::Arrow };
                 }
@@ -1679,7 +1701,7 @@ impl App {
                     // a repeated click on the swatch only closes the palette.
                     let palette = overlay.mode == Mode::Palette;
                     overlay.close_popup();
-                    if palette && index == 4 {
+                    if palette && index == ui::BTN_COLOR {
                         None
                     } else {
                         panel_action(index)
@@ -1789,7 +1811,9 @@ impl App {
             && overlay.mode.panel_ready()
         {
             if let Some(index) = overlay.hit_panel(x, y) {
-                if let Some(tool) = Tool::from_button(index) {
+                if let Some(tool) = Tool::from_button(index)
+                    && !tool.variants().is_empty()
+                {
                     self.toggle_options(tool);
                 }
                 return;
@@ -2190,6 +2214,47 @@ mod tests {
         assert_eq!(py, screen.y);
         let (_, ay) = palette_position((px, py), screen, screen, m);
         assert_eq!(ay, py + m.panel_h() + gap);
+    }
+
+    #[test]
+    fn panel_and_palette_fit_at_the_screen_edges() {
+        // a small screen at 150%: the 11-button panel is far wider than a small selection
+        let m = Metrics::new(144);
+        let screen = Rect {
+            x: 1280,
+            y: 0,
+            w: 1024,
+            h: 768,
+        };
+        let (bx, _, bw, _) = ui::panel_button_rect(m, ui::BTN_COLOR);
+        for x in [screen.x, screen.x + screen.w - 40] {
+            let sel = Rect {
+                x,
+                y: 100,
+                w: 40,
+                h: 40,
+            };
+            let (px, py) = panel_position(sel, screen, m);
+            assert!(
+                px >= screen.x && px + m.panel_w() <= screen.x + screen.w,
+                "{x}"
+            );
+            let (ax, ay) = palette_position((px, py), sel, screen, m);
+            assert!(
+                ax >= screen.x && ax + m.pal_w() <= screen.x + screen.w,
+                "{x}"
+            );
+            assert!(ay + m.pal_h() <= py, "{x}: the palette above the panel");
+            // the palette is over the color button, unless the screen edge pushes it
+            let swatch = px + bx + bw / 2;
+            assert!(ax <= swatch && swatch <= ax + m.pal_w(), "{x}");
+        }
+        assert!(matches!(
+            panel_action(ui::BTN_COLOR),
+            Some(Action::TogglePalette)
+        ));
+        assert!(matches!(panel_action(ui::BTN_CLOSE), Some(Action::Cancel)));
+        assert!(panel_action(ui::PANEL_BUTTONS).is_none());
     }
 
     #[test]

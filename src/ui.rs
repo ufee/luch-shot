@@ -8,21 +8,26 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Graphics::Gdi::{HDC, HRGN};
 use windows::Win32::Graphics::GdiPlus::{
+    CombineModeIntersect, GdipCreateMatrix2, GdipDeleteMatrix, GdipDrawImageRect,
+    GdipGetPathWorldBounds, GdipRestoreGraphics, GdipSaveGraphics, GdipSetClipRect,
+    GdipTransformPath, InterpolationModeNearestNeighbor, Matrix, PixelOffsetModeHalf,
+};
+use windows::Win32::Graphics::GdiPlus::{
     CombineModeReplace, CompositingModeSourceOver, FillModeAlternate, FillModeWinding,
-    FontStyleRegular, GdipAddPathArc, GdipAddPathEllipse, GdipAddPathLine, GdipAddPathLine2,
-    GdipAddPathString, GdipCloneStringFormat, GdipClosePathFigure, GdipCreateBitmapFromScan0,
-    GdipCreateFont, GdipCreateFontFamilyFromName, GdipCreateFromHDC, GdipCreatePath,
-    GdipCreatePen1, GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteFont, GdipDeleteFontFamily,
-    GdipDeleteGraphics, GdipDeletePath, GdipDeletePen, GdipDeleteStringFormat, GdipDisposeImage,
-    GdipDrawImageRectI, GdipDrawPath, GdipFillPath, GdipGetImageGraphicsContext, GdipMeasureString,
-    GdipSetClipHrgn, GdipSetCompositingMode, GdipSetInterpolationMode, GdipSetPenEndCap,
-    GdipSetPenLineJoin, GdipSetPenStartCap, GdipSetPixelOffsetMode, GdipSetSmoothingMode,
-    GdipSetStringFormatFlags, GdipStartPathFigure, GdipStringFormatGetGenericTypographic,
-    GdiplusShutdown, GdiplusStartup, GdiplusStartupInput, GdiplusStartupOutput, GpBitmap, GpBrush,
-    GpFont, GpFontFamily, GpGraphics, GpPath, GpPen, GpSolidFill, GpStringFormat,
-    InterpolationModeHighQualityBicubic, LineCapRound, LineJoinRound, PixelOffsetModeHighQuality,
-    PointF, RectF, SmoothingModeAntiAlias, StringFormatFlagsMeasureTrailingSpaces,
-    StringFormatFlagsNoClip, UnitPixel,
+    FontStyleBold, FontStyleRegular, GdipAddPathArc, GdipAddPathEllipse, GdipAddPathLine,
+    GdipAddPathLine2, GdipAddPathString, GdipCloneStringFormat, GdipClosePathFigure,
+    GdipCreateBitmapFromScan0, GdipCreateFont, GdipCreateFontFamilyFromName, GdipCreateFromHDC,
+    GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteFont,
+    GdipDeleteFontFamily, GdipDeleteGraphics, GdipDeletePath, GdipDeletePen,
+    GdipDeleteStringFormat, GdipDisposeImage, GdipDrawImageRectI, GdipDrawPath, GdipFillPath,
+    GdipGetImageGraphicsContext, GdipMeasureString, GdipSetClipHrgn, GdipSetCompositingMode,
+    GdipSetInterpolationMode, GdipSetPenEndCap, GdipSetPenLineJoin, GdipSetPenStartCap,
+    GdipSetPixelOffsetMode, GdipSetSmoothingMode, GdipSetStringFormatFlags, GdipStartPathFigure,
+    GdipStringFormatGetGenericTypographic, GdiplusShutdown, GdiplusStartup, GdiplusStartupInput,
+    GdiplusStartupOutput, GpBitmap, GpBrush, GpFont, GpFontFamily, GpGraphics, GpPath, GpPen,
+    GpSolidFill, GpStringFormat, InterpolationModeHighQualityBicubic, LineCapRound, LineJoinRound,
+    PixelOffsetModeHighQuality, PointF, RectF, SmoothingModeAntiAlias,
+    StringFormatFlagsMeasureTrailingSpaces, StringFormatFlagsNoClip, UnitPixel,
 };
 use windows::core::BOOL;
 use windows::core::PCWSTR;
@@ -85,7 +90,8 @@ impl Metrics {
         self.px(4.0)
     }
     pub fn panel_w(&self) -> i32 {
-        self.pad() * 2 + self.btn() * 8 + self.swatch() + self.gap() * 8
+        let n = PANEL_BUTTONS as i32;
+        self.pad() * 2 + self.btn() * (n - 1) + self.swatch() + self.gap() * (n - 1)
     }
 
     // palette
@@ -147,18 +153,26 @@ pub const HOVER: u32 = 0x1AFF_FFFF;
 pub const ACTIVE: u32 = 0x2EFF_FFFF;
 pub const BORDER: u32 = 0x99FF_FFFF;
 
+/// The panel buttons: the drawing tools (`Tool::button`), then these.
+pub const BTN_COLOR: usize = 6;
+pub const BTN_UNDO: usize = 7;
+pub const BTN_SAVE: usize = 8;
+pub const BTN_COPY: usize = 9;
+pub const BTN_CLOSE: usize = 10;
+pub const PANEL_BUTTONS: usize = 11;
+
 /// Rectangle of a panel button within the panel (x, y, w, h).
 pub fn panel_button_rect(m: Metrics, i: usize) -> (i32, i32, i32, i32) {
     let mut x = m.pad();
     for k in 0..=i {
         if k == i {
-            return if i == 4 {
+            return if i == BTN_COLOR {
                 (x, (m.panel_h() - m.swatch()) / 2, m.swatch(), m.swatch())
             } else {
                 (x, (m.panel_h() - m.btn()) / 2, m.btn(), m.btn())
             };
         }
-        x += if k == 4 { m.swatch() } else { m.btn() } + m.gap();
+        x += if k == BTN_COLOR { m.swatch() } else { m.btn() } + m.gap();
     }
     (0, 0, 0, 0)
 }
@@ -494,6 +508,106 @@ impl Canvas {
         }
         unsafe {
             let _ = GdipDrawImageRectI(self.g, image as *mut _, x, y, w, h);
+        }
+    }
+
+    pub fn fill_ellipse(&self, x: f32, y: f32, w: f32, h: f32, argb: u32) {
+        unsafe {
+            let mut path: *mut GpPath = null_mut();
+            if GdipCreatePath(FillModeAlternate, &mut path).0 != 0 {
+                return;
+            }
+            let _ = GdipAddPathEllipse(path, x, y, w, h);
+            let mut brush: *mut GpSolidFill = null_mut();
+            if GdipCreateSolidFill(argb, &mut brush).0 == 0 {
+                let _ = GdipFillPath(self.g, brush as *mut GpBrush, path);
+                let _ = GdipDeleteBrush(brush as *mut GpBrush);
+            }
+            let _ = GdipDeletePath(path);
+        }
+    }
+
+    /// A one-line bold label whose ink is centered on `(cx, cy)`: digits sit in the
+    /// middle of a circle whatever the font's ascent and descent.
+    pub fn fill_centered(&self, text: &str, cx: f32, cy: f32, size: f32, argb: u32) {
+        let Some(font) = TextFont::new(size) else {
+            return;
+        };
+        let s = wide(text);
+        unsafe {
+            let mut path: *mut GpPath = null_mut();
+            if GdipCreatePath(FillModeWinding, &mut path).0 != 0 {
+                return;
+            }
+            let _ = GdipAddPathString(
+                path,
+                pcw(&s),
+                s.len() as i32 - 1,
+                font.family,
+                FontStyleBold.0,
+                size,
+                &RectF::default(),
+                font.format,
+            );
+            let mut ink = RectF::default();
+            let mut shift: *mut Matrix = null_mut();
+            if GdipGetPathWorldBounds(path, &mut ink, null_mut(), null_mut()).0 == 0
+                && GdipCreateMatrix2(
+                    1.0,
+                    0.0,
+                    0.0,
+                    1.0,
+                    cx - ink.X - ink.Width / 2.0,
+                    cy - ink.Y - ink.Height / 2.0,
+                    &mut shift,
+                )
+                .0 == 0
+            {
+                let _ = GdipTransformPath(path, shift);
+                let _ = GdipDeleteMatrix(shift);
+                let mut brush: *mut GpSolidFill = null_mut();
+                if GdipCreateSolidFill(argb, &mut brush).0 == 0 {
+                    let _ = GdipFillPath(self.g, brush as *mut GpBrush, path);
+                    let _ = GdipDeleteBrush(brush as *mut GpBrush);
+                }
+            }
+            let _ = GdipDeletePath(path);
+        }
+    }
+
+    /// A grid of `cols` × `rows` solid cells, each `block` px square, from `(x, y)`, cut
+    /// to the box `clip` (x, y, w, h): the mosaic, its blocks crisp at any size.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_cells(
+        &self,
+        cells: &[u32],
+        cols: i32,
+        rows: i32,
+        x: f32,
+        y: f32,
+        block: f32,
+        clip: (f32, f32, f32, f32),
+    ) {
+        if cols <= 0 || rows <= 0 || cells.len() != (cols * rows) as usize {
+            return;
+        }
+        unsafe {
+            let mut bmp: *mut GpBitmap = null_mut();
+            let bits = cells.as_ptr() as *const u8;
+            if GdipCreateBitmapFromScan0(cols, rows, cols * 4, FMT_ARGB, Some(bits), &mut bmp).0
+                != 0
+            {
+                return;
+            }
+            let mut state = 0u32;
+            let _ = GdipSaveGraphics(self.g, &mut state);
+            let _ = GdipSetClipRect(self.g, clip.0, clip.1, clip.2, clip.3, CombineModeIntersect);
+            let _ = GdipSetInterpolationMode(self.g, InterpolationModeNearestNeighbor);
+            let _ = GdipSetPixelOffsetMode(self.g, PixelOffsetModeHalf);
+            let (w, h) = (cols as f32 * block, rows as f32 * block);
+            let _ = GdipDrawImageRect(self.g, bmp as *mut _, x, y, w, h);
+            let _ = GdipRestoreGraphics(self.g, state);
+            let _ = GdipDisposeImage(bmp as *mut _);
         }
     }
 }
@@ -862,15 +976,27 @@ fn draw_icon(g: &Canvas, button: usize, look: PanelLook, x: i32, y: i32, m: Metr
         }
         (2, Some(Variant::Rect(kind))) => add_outline(&mut p, kind),
         (3, Some(Variant::Text(size))) => add_text(&mut p, size, TEXT_STEPS_PANEL),
-        // undo
+        // steps: a "1" in a circle, its stem on the circle's axis
+        (4, _) => {
+            p.m(14.0, 8.0).arc(2.0, 2.0, 14.0, 14.0, 0.0, 360.0);
+            p.m(6.0, 6.5).l(8.0, 5.0).l(8.0, 11.0);
+        }
+        // mosaic: a square with two opposite cells filled
         (5, _) => {
+            p.round_rect(2.0, 2.0, 14.0, 14.0, 2.0);
+            let (ox, oy, s) = (x as f32, y as f32, m.scale);
+            g.fill_rect(ox + 2.0 * s, oy + 2.0 * s, 6.0 * s, 6.0 * s, ICON_COLOR);
+            g.fill_rect(ox + 8.0 * s, oy + 8.0 * s, 6.0 * s, 6.0 * s, ICON_COLOR);
+        }
+        // undo
+        (BTN_UNDO, _) => {
             p.m(5.0, 8.0).l(2.0, 5.0).l(5.0, 2.0);
             p.m(2.0, 5.0)
                 .arc(5.0, 5.0, 14.0, 14.0, 270.0, 180.0)
                 .l(6.0, 14.0);
         }
         // save
-        (6, _) => {
+        (BTN_SAVE, _) => {
             p.m(8.0, 2.0).l(8.0, 10.0);
             p.m(5.0, 7.0).l(8.0, 10.0).l(11.0, 7.0);
             p.m(4.0, 12.0)
@@ -879,14 +1005,14 @@ fn draw_icon(g: &Canvas, button: usize, look: PanelLook, x: i32, y: i32, m: Metr
                 .l(12.0, 12.0);
         }
         // copy
-        (7, _) => {
+        (BTN_COPY, _) => {
             p.round_rect(7.0, 7.0, 14.0, 14.0, 1.5);
             p.m(2.0, 11.0)
                 .arc(2.0, 2.0, 5.0, 5.0, 180.0, 90.0)
                 .l(11.0, 2.0);
         }
         // close
-        (8, _) => {
+        (BTN_CLOSE, _) => {
             p.m(3.0, 3.0).l(13.0, 13.0);
             p.m(13.0, 3.0).l(3.0, 13.0);
         }
@@ -962,11 +1088,11 @@ pub fn render_panel(
     let radius = m.panel_radius();
     g.fill_round(ox, oy, pw as f32, ph as f32, radius, BG);
 
-    for i in 0..9usize {
+    for i in 0..PANEL_BUTTONS {
         let (bx, by, bw, bh) = panel_button_rect(m, i);
         let x = ox + bx as f32;
         let y = oy + by as f32;
-        if i == 4 {
+        if i == BTN_COLOR {
             g.fill_round(x, y, bw as f32, bh as f32, m.swatch_radius(), color);
             g.stroke_round(
                 x + m.f(0.75),
@@ -1228,11 +1354,11 @@ pub fn preview(path: &std::path::Path) -> bool {
         Variant::Text(36),
     ]);
     let m = Metrics::new(96);
-    let panel = render_panel(Some(7), Some(0), color_argb("#E11D1D"), look, m);
+    let panel = render_panel(Some(BTN_COPY), Some(0), color_argb("#E11D1D"), look, m);
     let palette = render_palette(1, Some(3), m);
     let label = render_label("660 × 372", m);
 
-    let w = 1000i32;
+    let w = 1100i32;
     let h = 840i32;
     let mut out = vec![0u8; (w * h * 4) as usize];
     for px in out.chunks_mut(4) {
@@ -1294,12 +1420,12 @@ pub fn preview(path: &std::path::Path) -> bool {
     let tools = [Tool::Arrow, Tool::Pen, Tool::Rect, Tool::Text];
     for (row, tool) in tools.into_iter().enumerate() {
         let art = render_options(tool.variants(), row % 3, Some(2 - row % 3), m);
-        blit(&art, 680, 40 + row as i32 * 52);
+        blit(&art, 820, 40 + row as i32 * 52);
     }
     let variants = Tool::Arrow.variants();
     blit(
         &render_options(variants, 3, None, Metrics::new(144)),
-        680,
+        820,
         248,
     );
 
@@ -1382,6 +1508,44 @@ pub fn preview(path: &std::path::Path) -> bool {
         }
     }
     blit(&shapes, 560, 400);
+
+    // steps on every kind of color, at 100% and 150%; a mosaic over a text
+    let marks = Art::new(540, 200);
+    if let Some(g) = marks.graphics() {
+        use crate::draw::{STEP_DIAMETER, Shape};
+        let colors = ["#E11D1D", "#FFE000", "#FFFFFF", "#2F86FF", "#111111"];
+        for (i, color) in colors.into_iter().enumerate() {
+            for (j, dpi) in [96u32, 144].into_iter().enumerate() {
+                let d = Metrics::new(dpi).f(STEP_DIAMETER);
+                let at = (30.0 + i as f32 * 48.0, 30.0 + j as f32 * 50.0);
+                let n = [1, 2, 3, 12, 7][i];
+                Shape::step(at, n, color_argb(color), d).paint(&g, 0.0, 0.0);
+            }
+        }
+        g.fill_rect(260.0, 10.0, 270.0, 180.0, color_argb("#F4F5F7"));
+        let ink = color_argb("#1F2430");
+        for (k, line) in ["Логин: admin", "Пароль: hunter2", "Токен: 7f3a9c"]
+            .into_iter()
+            .enumerate()
+        {
+            let y = 24.0 + k as f32 * 52.0;
+            g.fill_text(line, 276.0, y, 22.0, 30.0, ink);
+        }
+    }
+    let base = marks.buf.clone();
+    if let Some(g) = marks.graphics() {
+        use crate::draw::{MOSAIC_BLOCK, Shape};
+        let mut dirty = Vec::new();
+        for (k, dpi) in [96u32, 144].into_iter().enumerate() {
+            let y = 72.0 + k as f32 * 52.0;
+            let block = Metrics::new(dpi).px(MOSAIC_BLOCK);
+            let mut mosaic = Shape::mosaic((370.0, y), block);
+            mosaic.drag_to((500.0, y + 36.0), &mut dirty);
+            mosaic.sample(&base, marks.w, marks.h);
+            mosaic.paint(&g, 0.0, 0.0);
+        }
+    }
+    blit(&marks, 440, 620);
 
     let img = image::RgbaImage::from_raw(w as u32, h as u32, out).unwrap();
     image::save_buffer(

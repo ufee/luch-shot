@@ -30,7 +30,7 @@ $uiPad = Px 6
 $uiBtn = Px 26
 $uiGap = Px 8
 $uiSwatch = Px 18
-$uiPanelW = $uiPad * 2 + $uiBtn * 8 + $uiSwatch + $uiGap * 8
+$uiPanelW = $uiPad * 2 + $uiBtn * 10 + $uiSwatch + $uiGap * 10
 $uiPanelH = Px 34
 
 function Stop-Luch {
@@ -200,7 +200,7 @@ try {
     Drag $sx1 $sy1 $sx2 $sy2
     $panelX = $sx2 - $uiPanelW
     $panelY = $sy2 + (Px 6)
-    $swatchX = $panelX + $uiPad + 4 * ($uiBtn + $uiGap) + [int]($uiSwatch / 2)
+    $swatchX = $panelX + $uiPad + 6 * ($uiBtn + $uiGap) + [int]($uiSwatch / 2)
     Click $swatchX ($panelY + [int]($uiPanelH / 2))
     Start-Sleep -Milliseconds 300
     Shot (Join-Path $root "overlay-palette.png")
@@ -228,7 +228,7 @@ try {
     Drag $sx1 $ty1 $sx2 $ty2
     $panelX = $sx2 - $uiPanelW
     $panelY = $ty1 - (Px 6) - $uiPanelH
-    $swatchCx = $panelX + $uiPad + 4 * ($uiBtn + $uiGap) + [int][math]::Floor($uiSwatch / 2)
+    $swatchCx = $panelX + $uiPad + 6 * ($uiBtn + $uiGap) + [int][math]::Floor($uiSwatch / 2)
     Click $swatchCx ($panelY + [int]($uiPanelH / 2))
     Start-Sleep -Milliseconds 300
     Shot (Join-Path $root "overlay-palette-above.png")
@@ -328,13 +328,20 @@ function Clipboard-ColorCount {
         "`$c=`$b.GetPixel(`$x,`$y); if ([math]::Abs(`$c.R-`$r)+[math]::Abs(`$c.G-`$g)+[math]::Abs(`$c.B-`$bl) -lt 60) { `$n++ } } }; `$n"
     ((& powershell.exe -NoProfile -STA -Command $cmd) | Out-String).Trim()
 }
-# Selects the area and picks the panel button `$Index` (0 arrow, 1 pen, 2 rectangle, 3 text).
+# The center of the panel button `$Index` under the selection (0 arrow, 1 pen, 2 rectangle,
+# 3 text, 4 steps, 5 mosaic).
+function Button-Center {
+    param([int]$Index)
+    $panelX = $sx2 - $uiPanelW
+    $panelY = $sy2 + (Px 6)
+    @(($panelX + $uiPad + $Index * ($uiBtn + $uiGap) + [int]($uiBtn / 2)), ($panelY + [int]($uiPanelH / 2)))
+}
+# Selects the area and picks the panel button `$Index`.
 function Pick-Tool {
     param([int]$Index)
     Drag $sx1 $sy1 $sx2 $sy2
-    $panelX = $sx2 - $uiPanelW
-    $panelY = $sy2 + (Px 6)
-    Click ($panelX + $uiPad + $Index * ($uiBtn + $uiGap) + [int]($uiBtn / 2)) ($panelY + [int]($uiPanelH / 2))
+    $c = Button-Center $Index
+    Click $c[0] $c[1]
 }
 try {
     $cfg = Get-Content (Join-Path $env:APPDATA "Luch\config.json") -Raw | ConvertFrom-Json
@@ -457,6 +464,58 @@ try {
     }
 } catch {
     $results += "T16 вариации инструментов: FAIL — $_"
+}
+Stop-Luch
+[System.IO.File]::WriteAllText($cfgPath, $cfgText)
+
+# --- T17: steps and mosaic -> clipboard ----------------------------------------------
+# Two clicks put circles 1 and 2 in the chosen color; a right click on the steps button
+# opens nothing and keeps the capture. A mosaic over a typed "WWW" covers it with blocks
+# of the screen under it: the text color is gone.
+try {
+    $want = ($cfgText | ConvertFrom-Json).color.TrimStart("#").ToUpper()
+    Start-Luch
+    Pick-Tool 4
+    $c = Button-Center 4
+    $before = (Get-Content $log | Measure-Object).Count
+    RightClick $c[0] $c[1]
+    $cancelled = Wait-Log -Pattern "захват отменён" -FromIndex $before -TimeoutMs 800
+    Click ($sx1 + 100) ($sy1 + 100)
+    Click ($sx1 + 200) ($sy1 + 100)
+    Shot (Join-Path $root "overlay-steps.png")
+    Press 0x0D
+    Start-Sleep -Milliseconds 500
+    # left of the center, clear of the number
+    $p1 = Clipboard-Pixel (100 - (Px 9)) 100
+    $p2 = Clipboard-Pixel (200 - (Px 9)) 100
+    $results += if ($cancelled) {
+        "T17 шаги: FAIL — правый клик по кнопке отменил захват"
+    } elseif ($p1 -eq $want -and $p2 -eq $want) {
+        "T17 шаги: OK — два круга #$p1"
+    } else {
+        "T17 шаги: FAIL — #$p1 и #$p2, ждали #$want"
+    }
+    Stop-Luch
+
+    Start-Luch
+    Pick-Tool 3
+    Click ($sx1 + 100) ($sy1 + 100)
+    Press 0x57; Press 0x57; Press 0x57
+    Press 0x1B
+    $c = Button-Center 5
+    Click $c[0] $c[1]
+    Drag ($sx1 + 80) ($sy1 + 70) ($sx1 + 260) ($sy1 + 130)
+    Shot (Join-Path $root "overlay-mosaic.png")
+    Press 0x0D
+    Start-Sleep -Milliseconds 500
+    $left = Clipboard-ColorCount 95 85 200 115 $want
+    $results += if ([int]$left -lt 5) {
+        "T17 мозаика: OK — текста под ней не видно ($left px цвета)"
+    } else {
+        "T17 мозаика: FAIL — пикселей цвета текста: $left"
+    }
+} catch {
+    $results += "T17 шаги и мозаика: FAIL — $_"
 }
 Stop-Luch
 [System.IO.File]::WriteAllText($cfgPath, $cfgText)

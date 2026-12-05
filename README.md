@@ -24,7 +24,7 @@ A tiny screenshot tool for Windows: **PrtScn**, select an area, **Enter** copies
 
 The selection looks lit by a beam: a narrow cone of light comes from the nearest top corner of the screen, opens up the dimmed background a little and fades out past the selection.
 
-> **Status:** Windows 10 and 11, x64. Drawing tools: arrow, pen, rectangle, text.
+> **Status:** Windows 10 and 11, x64. Drawing tools: arrow, pen, rectangle, text, numbered steps, mosaic.
 
 ## Why Luch
 
@@ -38,6 +38,13 @@ The selection looks lit by a beam: a narrow cone of light comes from the nearest
 ## Install
 
 Download `Luch-v…-x64.zip` from [Releases](https://github.com/ufee/luch-shot/releases), unpack it, for example to `%LOCALAPPDATA%\Programs\Luch`, and run `luch.exe`. It is one exe with no installer, services or runtime to install; it starts with Windows from then on (turn it off in the tray menu).
+
+Or with [Scoop](https://scoop.sh), which also brings updates:
+
+```powershell
+scoop bucket add luch https://github.com/ufee/scoop-luch
+scoop install luch/luch
+```
 
 If another program already holds **PrtScn**, Luch says so and retries every minute: close that program and the key works without a restart.
 
