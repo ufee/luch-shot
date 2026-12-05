@@ -1,5 +1,13 @@
 # Changelog
 
+## v26.12.2
+
+Two new drawing tools: numbered steps and a mosaic.
+
+- **Steps**: each click puts a numbered circle in the current color, 1, 2, 3 and on; the number turns dark on light colors. Undo takes the last number back.
+- **Mosaic**: drag over a password, a name or a number to hide it under coarse blocks of its average colors; the original cannot be read back.
+- Install and update with Scoop: `scoop bucket add luch https://github.com/ufee/scoop-luch`, then `scoop install luch/luch`.
+
 ## v26.12.1
 
 A new mark, bolder strokes, a faster overlay and an autostart fix.
