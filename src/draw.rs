@@ -19,7 +19,7 @@ pub fn text_size(config: u8) -> f32 {
 const ARROW_VARIANTS: [Variant; 4] = [
     Variant::Arrow {
         head: true,
-        width: 2,
+        width: 3,
     },
     Variant::Arrow {
         head: true,
@@ -27,7 +27,7 @@ const ARROW_VARIANTS: [Variant; 4] = [
     },
     Variant::Arrow {
         head: false,
-        width: 2,
+        width: 3,
     },
     Variant::Arrow {
         head: false,
@@ -59,6 +59,24 @@ impl Tool {
             Tool::Rect => 2,
             Tool::Text => 3,
         }
+    }
+
+    /// The `tools.tool` value of the tool.
+    pub fn config_name(self) -> &'static str {
+        match self {
+            Tool::Arrow => "arrow",
+            Tool::Pen => "pen",
+            Tool::Rect => "rect",
+            Tool::Text => "text",
+        }
+    }
+
+    /// The tool a `tools.tool` value names; empty or unknown: none.
+    pub fn from_config(value: &str) -> Option<Tool> {
+        let value = value.trim();
+        [Tool::Arrow, Tool::Pen, Tool::Rect, Tool::Text]
+            .into_iter()
+            .find(|t| t.config_name().eq_ignore_ascii_case(value))
     }
 
     pub fn from_button(index: usize) -> Option<Tool> {
@@ -158,9 +176,18 @@ impl Outline {
 
 type Pt = (f32, f32);
 
-/// Arrow head length and half its width, in stroke widths.
+/// Arrow head length and half its width, in head units (see `head_unit`).
 const HEAD_LEN: f32 = 6.0;
 const HEAD_HALF: f32 = 3.2;
+
+/// The stroke width at which the head unit equals the width.
+const HEAD_BASE: f32 = 3.0;
+
+/// The size unit of an arrow head: it grows as the square root of the stroke width,
+/// so a thick arrow keeps a compact head instead of a huge one.
+fn head_unit(width: f32) -> f32 {
+    (width * HEAD_BASE).sqrt()
+}
 
 /// Corner radius of the rounded rectangle, in stroke widths.
 const ROUND_RADIUS: f32 = 4.0;
@@ -225,9 +252,10 @@ fn arrow_geom(from: Pt, to: Pt, width: f32) -> Option<ArrowGeom> {
     }
     let (ux, uy) = (dx / len, dy / len);
     // a short arrow gets a smaller head, so it stays an arrow and not a triangle
-    let k = (len * 0.6 / (width * HEAD_LEN)).min(1.0);
-    let (head_len, half) = (width * HEAD_LEN * k, width * HEAD_HALF * k);
-    let round = width * 0.5 * k;
+    let unit = head_unit(width);
+    let k = (len * 0.6 / (unit * HEAD_LEN)).min(1.0);
+    let (head_len, half) = (unit * HEAD_LEN * k, unit * HEAD_HALF * k);
+    let round = unit * 0.5 * k;
     // the rounding outline grows the head by round / 2: keep the tip on the cursor
     let tip = (to.0 - ux * round / 2.0, to.1 - uy * round / 2.0);
     let base = (tip.0 - ux * head_len, tip.1 - uy * head_len);
@@ -419,7 +447,8 @@ impl Shape {
             } => {
                 let (lo, hi) = span(*from, *to);
                 // the head spreads sideways of the end point, its outline a bit further
-                box_bounds(lo, hi, width * (HEAD_HALF + 0.5) + 2.0)
+                let unit = head_unit(*width);
+                box_bounds(lo, hi, unit * (HEAD_HALF + 0.5) + width / 2.0 + 2.0)
             }
             Shape::Pen { lo, hi, width, .. } => box_bounds(*lo, *hi, width / 2.0 + 2.0),
             Shape::Frame {
@@ -530,6 +559,106 @@ fn caret_width(size: f32) -> f32 {
 mod tests {
     use super::*;
 
+    /// A busy drawing: a long freehand stroke, arrows, frames and captions.
+    fn scene() -> Vec<Shape> {
+        let mut seed = 0x9E37_79B9u32;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed % 1000) as f32 / 1000.0
+        };
+        let mut shapes = Vec::new();
+        let mut pen = Shape::pen((1200.0, 800.0), 0xFFE1_1D1D, 4.0);
+        let (mut x, mut y, mut dx, mut dy) = (1200.0f32, 800.0f32, 3.0f32, 0.0f32);
+        let mut marks = Vec::new();
+        for _ in 0..3000 {
+            dx = (dx + rnd() - 0.5).clamp(-4.0, 4.0);
+            dy = (dy + rnd() - 0.5).clamp(-4.0, 4.0);
+            x = (x + dx).clamp(100.0, 2400.0);
+            y = (y + dy).clamp(100.0, 1500.0);
+            pen.drag_to((x, y), &mut marks);
+        }
+        shapes.push(pen);
+        for i in 0..20 {
+            let (x, y) = (100.0 + rnd() * 2200.0, 100.0 + rnd() * 1300.0);
+            shapes.push(Shape::arrow(
+                (x, y),
+                (x + 150.0, y + 80.0),
+                0xFF22_C55E,
+                3.0,
+                i % 2 == 0,
+            ));
+            shapes.push(Shape::frame(
+                (x, y),
+                (x + 200.0, y + 120.0),
+                [Outline::Rect, Outline::Round, Outline::Ellipse][i % 3],
+                0xFF2F_86FF,
+                3.0,
+            ));
+            let mut text = Shape::text((x, y + 140.0), 0xFF14_1821, 24.0);
+            text.set_text("Caption with a few words".into());
+            shapes.push(text);
+        }
+        shapes
+    }
+
+    /// Time of one overlay frame spent on shapes, the pen growing by a segment.
+    /// `cargo test --release shapes_bench -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn shapes_bench() {
+        use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject};
+        let _gdi = ui::GdiPlus::init().unwrap();
+        let dib = crate::winutil::Dib::new(2520, 1680).unwrap();
+        let g = Canvas::from_hdc(dib.hdc).unwrap();
+        let shapes = scene();
+        let rgn = unsafe { CreateRectRgn(1190, 790, 1210, 810) };
+        g.clip(rgn);
+        type Kind = (&'static str, fn(&Shape) -> bool);
+        let kinds: [Kind; 5] = [
+            ("all", |_| true),
+            ("pen", |s| matches!(s, Shape::Pen { .. })),
+            ("arrow", |s| matches!(s, Shape::Arrow { .. })),
+            ("frame", |s| matches!(s, Shape::Frame { .. })),
+            ("text", |s| matches!(s, Shape::Text { .. })),
+        ];
+        let area = Rect {
+            x: 1190,
+            y: 790,
+            w: 20,
+            h: 20,
+        };
+        let near = |s: &Shape| crate::app::intersect_rect(s.bounds(), area).is_some();
+        let culled: Vec<&Shape> = shapes.iter().filter(|s| near(s)).collect();
+        let sets = kinds
+            .into_iter()
+            .map(|(name, keep)| (name, shapes.iter().filter(|s| keep(s)).collect()))
+            .chain([("culled", culled)]);
+        for (name, picked) in sets {
+            let picked: Vec<&Shape> = picked;
+            let mut ms = Vec::new();
+            for _ in 0..60 {
+                let t = std::time::Instant::now();
+                for s in &picked {
+                    s.paint(&g, 0.0, 0.0);
+                }
+                let _ = unsafe { windows::Win32::Graphics::Gdi::GdiFlush() };
+                ms.push(t.elapsed().as_secs_f32() * 1000.0);
+            }
+            ms.sort_by(f32::total_cmp);
+            let avg = ms.iter().sum::<f32>() / ms.len() as f32;
+            println!(
+                "shapes {name} {}: avg {avg:.2} ms, p95 {:.2} ms",
+                picked.len(),
+                ms[ms.len() * 95 / 100]
+            );
+        }
+        unsafe {
+            let _ = DeleteObject(rgn.into());
+        }
+    }
+
     fn inside(r: Rect, p: Pt) -> bool {
         p.0 >= r.x as f32
             && p.1 >= r.y as f32
@@ -623,6 +752,16 @@ mod tests {
         assert_eq!(shape.text_value(), Some("ab\ncd"));
         assert!((mid(&shape) - before).abs() <= 1.0);
         assert!(matches!(shape, Shape::Text { size, .. } if size == 36.0));
+    }
+
+    #[test]
+    fn remembered_tool_round_trips_through_the_config() {
+        for tool in [Tool::Arrow, Tool::Pen, Tool::Rect, Tool::Text] {
+            assert_eq!(Tool::from_config(tool.config_name()), Some(tool));
+        }
+        assert_eq!(Tool::from_config(" Pen "), Some(Tool::Pen));
+        assert_eq!(Tool::from_config(""), None);
+        assert_eq!(Tool::from_config("brush"), None);
     }
 
     #[test]

@@ -10,6 +10,7 @@ Luch has no settings window yet. The tray menu turns the beam and autostart on a
 
 ```json
 {
+  "version": 1,
   "color": "#E11D1D",
   "save_dir": "%USERPROFILE%\\Downloads",
   "filename_prefix": "luch",
@@ -17,7 +18,7 @@ Luch has no settings window yet. The tray menu turns the beam and autostart on a
   "hotkey": "PrintScreen",
   "copy_after_capture": false,
   "beam": true,
-  "tools": { "shape": "rect", "pencil_width": 2, "arrow_width": 2, "arrow_head": true, "rect_width": 2, "text_size": 16 }
+  "tools": { "tool": "", "shape": "rect", "pencil_width": 2, "arrow_width": 3, "arrow_head": true, "rect_width": 3, "text_size": 16 }
 }
 ```
 
@@ -28,6 +29,8 @@ Luch has no settings window yet. The tray menu turns the beam and autostart on a
 | `filename_prefix` | File names are `<prefix>_YYYY-MM-DD_HH-MM-SS.png`; if the name is taken, `-1`, `-2` and so on are added |
 | `autostart` | Start with Windows, the same as the tray menu item |
 | `beam` | Draw the beam over the selection, the same as **Show beam** in the tray menu |
+| `version` | Format of the file, Luch keeps it; do not change it by hand |
+| `tools.tool` | The drawing tool picked last, a new capture starts with it: `arrow`, `pen`, `rect`, `text` or empty for none |
 | `tools.arrow_width`, `tools.pencil_width`, `tools.rect_width` | Thickness of the arrow, the pen and the rectangle in logical pixels, 1 to 16 |
 | `tools.arrow_head` | The arrow tool draws a head; `false` makes it a plain line |
 | `tools.shape` | Outline of the rectangle tool: `rect`, `round` (rounded corners) or `ellipse` |

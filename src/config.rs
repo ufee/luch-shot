@@ -9,6 +9,8 @@ pub const COLORS: [&str; 10] = [
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Tools {
+    /// The drawing tool picked last; a new capture starts with it. Empty: none.
+    pub tool: String,
     pub shape: String,
     pub pencil_width: u8,
     pub arrow_width: u8,
@@ -21,19 +23,26 @@ pub struct Tools {
 impl Default for Tools {
     fn default() -> Self {
         Tools {
+            tool: String::new(),
             shape: "rect".into(),
             pencil_width: 2,
-            arrow_width: 2,
+            arrow_width: 3,
             arrow_head: true,
-            rect_width: 2,
+            rect_width: 3,
             text_size: 16,
         }
     }
 }
 
+/// The config format written by this build; see `Config::migrate`.
+const CONFIG_VERSION: u32 = 1;
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Config {
+    /// Format of the file; a file without it (0) predates the versions.
+    #[serde(default)]
+    pub version: u32,
     pub color: String,
     pub save_dir: String,
     pub filename_prefix: String,
@@ -48,6 +57,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
+            version: CONFIG_VERSION,
             color: COLORS[1].into(),
             save_dir: "%USERPROFILE%\\Downloads".into(),
             filename_prefix: "luch".into(),
@@ -75,7 +85,7 @@ impl Config {
     /// Returns the config and a flag telling whether the file already existed.
     pub fn load() -> (Config, bool) {
         match std::fs::read_to_string(Self::path()) {
-            Ok(text) => match serde_json::from_str::<Config>(&text) {
+            Ok(text) => match Self::parse(&text) {
                 Ok(cfg) => (cfg, true),
                 Err(e) => {
                     crate::log::warn(&format!(
@@ -86,6 +96,31 @@ impl Config {
             },
             Err(_) => (Config::default(), false),
         }
+    }
+
+    /// Reads a config file and brings it to the current format.
+    fn parse(text: &str) -> Result<Config, serde_json::Error> {
+        let mut cfg = serde_json::from_str::<Config>(text)?;
+        cfg.migrate();
+        Ok(cfg)
+    }
+
+    /// Moves an older file to the current format. The caller saves the result.
+    fn migrate(&mut self) {
+        if self.version < 1 {
+            // v26.12.1 made the arrow and the rectangle thicker: the old default 2
+            // becomes the new one, a width set by hand stays
+            let defaults = Tools::default();
+            for (width, new) in [
+                (&mut self.tools.arrow_width, defaults.arrow_width),
+                (&mut self.tools.rect_width, defaults.rect_width),
+            ] {
+                if *width == 2 {
+                    *width = new;
+                }
+            }
+        }
+        self.version = CONFIG_VERSION;
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -152,4 +187,38 @@ pub fn expand_vars(raw: &str) -> PathBuf {
     }
     out.push_str(rest);
     PathBuf::from(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_default_widths_move_to_the_new_ones() {
+        let old = r#"{ "tools": { "arrow_width": 2, "rect_width": 2, "pencil_width": 2 } }"#;
+        let cfg = Config::parse(old).unwrap();
+        assert_eq!(cfg.version, CONFIG_VERSION);
+        assert_eq!(cfg.tools.arrow_width, Tools::default().arrow_width);
+        assert_eq!(cfg.tools.rect_width, Tools::default().rect_width);
+        assert_eq!(cfg.tools.pencil_width, 2);
+    }
+
+    #[test]
+    fn migration_keeps_widths_set_by_hand_and_runs_once() {
+        let old = r#"{ "tools": { "arrow_width": 5, "rect_width": 1 } }"#;
+        let cfg = Config::parse(old).unwrap();
+        assert_eq!((cfg.tools.arrow_width, cfg.tools.rect_width), (5, 1));
+        // a current file keeps a width of 2 the user picked after the migration
+        let current = r#"{ "version": 1, "tools": { "arrow_width": 2, "rect_width": 2 } }"#;
+        let cfg = Config::parse(current).unwrap();
+        assert_eq!((cfg.tools.arrow_width, cfg.tools.rect_width), (2, 2));
+    }
+
+    #[test]
+    fn a_new_config_needs_no_migration() {
+        let text = serde_json::to_string(&Config::default()).unwrap();
+        let cfg = Config::parse(&text).unwrap();
+        assert_eq!(cfg.version, CONFIG_VERSION);
+        assert_eq!(cfg.tools.arrow_width, Tools::default().arrow_width);
+    }
 }
