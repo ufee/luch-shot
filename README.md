@@ -1,12 +1,28 @@
-# Luch
+<p align="center">
+  <img src="brand/luch.svg" width="104" height="104" alt="Luch logo">
+</p>
 
-**English** · [Русский](README.ru.md)
+<h1 align="center">Luch</h1>
+
+<p align="center">
+  A tiny screenshot tool for Windows that lights up your selection with a beam.<br>
+  <b>PrtScn</b> → select → <b>Enter</b>
+</p>
+
+<p align="center">
+  <a href="https://github.com/ufee/luch-shot/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ufee/luch-shot?style=flat-square&label=release&color=E11D1D"></a>
+  <img alt="Windows 10 and 11, x64" src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-30343F?style=flat-square">
+  <img alt="One exe of about 0.6 MB" src="https://img.shields.io/badge/exe-0.6%20MB-30343F?style=flat-square">
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-30343F?style=flat-square"></a>
+</p>
+
+<p align="center"><b>English</b> · <a href="README.ru.md">Русский</a></p>
+
+![Luch: a selected chart under the beam, with an arrow and a frame drawn on it](docs/screenshot.png)
 
 A tiny screenshot tool for Windows: **PrtScn**, select an area, **Enter** copies it, **Ctrl S** saves a PNG to Downloads.
 
 The selection looks lit by a beam: a narrow cone of light comes from the nearest top corner of the screen, opens up the dimmed background a little and fades out past the selection.
-
-![Luch: a selected area under the beam, the action panel below it](docs/screenshot.png)
 
 > **Status:** Windows 10 and 11, x64. Drawing tools: arrow, pen, rectangle, text.
 

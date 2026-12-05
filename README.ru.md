@@ -1,12 +1,28 @@
-# Luch
+<p align="center">
+  <img src="brand/luch.svg" width="104" height="104" alt="Логотип Luch">
+</p>
 
-[English](README.md) · **Русский**
+<h1 align="center">Luch</h1>
+
+<p align="center">
+  Маленький скриншотер для Windows, который подсвечивает выделение лучом.<br>
+  <b>PrtScn</b> → выделить → <b>Enter</b>
+</p>
+
+<p align="center">
+  <a href="https://github.com/ufee/luch-shot/releases/latest"><img alt="Последний релиз" src="https://img.shields.io/github/v/release/ufee/luch-shot?style=flat-square&label=release&color=E11D1D"></a>
+  <img alt="Windows 10 и 11, x64" src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-30343F?style=flat-square">
+  <img alt="Один exe около 0,6 МБ" src="https://img.shields.io/badge/exe-0.6%20MB-30343F?style=flat-square">
+  <a href="LICENSE"><img alt="Лицензия MIT" src="https://img.shields.io/badge/license-MIT-30343F?style=flat-square"></a>
+</p>
+
+<p align="center"><a href="README.md">English</a> · <b>Русский</b></p>
+
+![Luch: выделенный график под лучом, на нём нарисованы стрелка и рамка](docs/screenshot.png)
 
 Маленький скриншотер для Windows: **PrtScn**, выделить область, **Enter** — в буфер обмена, **Ctrl S** — PNG в «Загрузки».
 
 Выделение будто подсвечено лучом: узкий конус света приходит из ближайшего верхнего угла экрана, чуть раскрывает затемнение и гаснет за выделением.
-
-![Luch: выделенная область под лучом, панель действий под ней](docs/screenshot.png)
 
 > **Статус:** Windows 10 и 11, x64. Инструменты рисования: стрелка, карандаш, прямоугольник, текст.
 

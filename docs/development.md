@@ -36,7 +36,7 @@ The log is `%LOCALAPPDATA%\Luch\luch.log`; it has the frame time of each capture
 
 ## Assets
 
-`scripts/logo_final.py` draws the mark into `brand/` and the tray icons into `assets/luch-*.png`. It needs Python 3 with Pillow and runs from any folder. The panel icons are code (`draw_icon` in `ui.rs`); `luch.exe --preview` shows them at 100%, 150% and 200%.
+`scripts/logo_final.py` draws the mark into `brand/` and the tray icons into `assets/luch-*.png`; `build.rs` embeds `brand/luch.ico` into `luch.exe` as its icon. It needs Python 3 with Pillow and runs from any folder. The panel icons are code (`draw_icon` in `ui.rs`); `luch.exe --preview` shows them at 100%, 150% and 200%.
 
 ## Conventions
 
