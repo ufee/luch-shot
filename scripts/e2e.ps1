@@ -384,6 +384,83 @@ try {
 }
 Stop-Luch
 
+# --- T16: arrow options by a right click: a thick line -> clipboard ---------------------
+# The popover hangs over the arrow button, 8 px above the panel; Esc closes it and keeps
+# the capture. The thick line from (60, 60) to (300, 200) covers a pixel 1 px off its
+# axis (a thin one does not), and has no head beside its end.
+function RightClick {
+    param([int]$x, [int]$y)
+    [LuchInput]::SetCursorPos($x, $y) | Out-Null
+    Start-Sleep -Milliseconds 150
+    [LuchInput]::mouse_event(0x0008, 0, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [LuchInput]::mouse_event(0x0010, 0, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 350
+}
+$cfgPath = Join-Path $env:APPDATA "Luch\config.json"
+$cfgText = Get-Content $cfgPath -Raw -Encoding UTF8
+try {
+    $want = ($cfgText | ConvertFrom-Json).color.TrimStart("#").ToUpper()
+    Start-Luch
+    Drag $sx1 $sy1 $sx2 $sy2
+    $panelX = $sx2 - $uiPanelW
+    $panelY = $sy2 + (Px 6)
+    $arrowX = $panelX + $uiPad + [int]($uiBtn / 2)
+    $optW = $uiPad * 2 + $uiBtn * 4 + (Px 6) * 3
+    $optX = $arrowX - [int][math]::Floor($optW / 2)
+    $optY = $panelY - (Px 8) - $uiPanelH
+    $before = (Get-Content $log | Measure-Object).Count
+    RightClick $arrowX ($panelY + [int]($uiPanelH / 2))
+    Shot (Join-Path $root "overlay-options.png")
+    Press 0x1B
+    $cancelled = Wait-Log -Pattern "захват отменён" -FromIndex $before -TimeoutMs 800
+    $results += if (-not $cancelled) { "T16 поповер: OK — Esc закрыл его, захват жив" } else { "T16 поповер: FAIL — Esc отменил захват" }
+
+    # the fourth variant: a thick line
+    RightClick $arrowX ($panelY + [int]($uiPanelH / 2))
+    Click ($optX + $uiPad + 3 * ($uiBtn + (Px 6)) + [int]($uiBtn / 2)) ($optY + [int]($uiPanelH / 2))
+    $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
+    $results += if (-not $cfg.tools.arrow_head -and $cfg.tools.arrow_width -eq 4) {
+        "T16 вариант: OK — в конфиге линия толщиной 4"
+    } else {
+        "T16 вариант: FAIL — arrow_head=$($cfg.tools.arrow_head), arrow_width=$($cfg.tools.arrow_width)"
+    }
+    Drag ($sx1 + 60) ($sy1 + 60) ($sx1 + 300) ($sy1 + 200)
+    Shot (Join-Path $root "overlay-line.png")
+    Press 0x0D
+    Start-Sleep -Milliseconds 500
+    $off = Clipboard-Pixel 180 (130 + (Px 1))
+    # where an arrow's head would spread: 16 px back from the end, 6 px aside
+    $len = [math]::Sqrt(240 * 240 + 140 * 140)
+    $ux = 240 / $len; $uy = 140 / $len
+    $hx = [int][math]::Floor(300.5 - $ux * $scale * 16 - $uy * $scale * 6)
+    $hy = [int][math]::Floor(200.5 - $uy * $scale * 16 + $ux * $scale * 6)
+    $head = Clipboard-Pixel $hx $hy
+    $results += if ($off -eq $want -and $head -ne $want -and $head -ne "none") {
+        "T16 толстая линия: OK — толщина есть, наконечника нет"
+    } else {
+        "T16 толстая линия: FAIL — сбоку от оси #$off, у конца #$head, ждали #$want и не его"
+    }
+
+    # the rectangle's popover (three variants): the third one is the ellipse
+    Start-Luch
+    Drag $sx1 $sy1 $sx2 $sy2
+    $rectX = $panelX + $uiPad + 2 * ($uiBtn + $uiGap) + [int]($uiBtn / 2)
+    RightClick $rectX ($panelY + [int]($uiPanelH / 2))
+    $opt3X = $rectX - [int][math]::Floor(($uiPad * 2 + $uiBtn * 3 + (Px 6) * 2) / 2)
+    Click ($opt3X + $uiPad + 2 * ($uiBtn + (Px 6)) + [int]($uiBtn / 2)) ($optY + [int]($uiPanelH / 2))
+    $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
+    $results += if ($cfg.tools.shape -eq "ellipse") {
+        "T16 форма прямоугольника: OK — эллипс"
+    } else {
+        "T16 форма прямоугольника: FAIL — shape=$($cfg.tools.shape)"
+    }
+} catch {
+    $results += "T16 вариации инструментов: FAIL — $_"
+}
+Stop-Luch
+[System.IO.File]::WriteAllText($cfgPath, $cfgText)
+
 # --- T13: beam off in the config (shot for a visual check) -----------------------------
 $cfgPath = Join-Path $env:APPDATA "Luch\config.json"
 $cfgText = Get-Content $cfgPath -Raw -Encoding UTF8

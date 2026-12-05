@@ -27,6 +27,7 @@ use windows::Win32::Graphics::GdiPlus::{
 use windows::core::BOOL;
 use windows::core::PCWSTR;
 
+use crate::draw::{Outline, Tool, Variant};
 use crate::winutil::{Dib, pcw, wide};
 
 /// PixelFormat32bppARGB
@@ -110,6 +111,18 @@ impl Metrics {
         self.pal_pad() * 2 + self.pal_cell() * 2 + self.pal_gap()
     }
 
+    // tool options popover: as tall as the panel, with its buttons
+    pub fn opt_gap(&self) -> i32 {
+        self.px(6.0)
+    }
+    pub fn opt_radius(&self) -> f32 {
+        self.f(17.0)
+    }
+    pub fn opt_w(&self, buttons: usize) -> i32 {
+        let n = buttons.max(1) as i32;
+        self.pad() * 2 + self.btn() * n + self.opt_gap() * (n - 1)
+    }
+
     // other
     pub fn stroke(&self) -> f32 {
         self.f(1.0).max(1.0)
@@ -148,6 +161,16 @@ pub fn panel_button_rect(m: Metrics, i: usize) -> (i32, i32, i32, i32) {
         x += if k == 4 { m.swatch() } else { m.btn() } + m.gap();
     }
     (0, 0, 0, 0)
+}
+
+/// Rectangle of a button within the tool options popover (x, y, w, h).
+pub fn options_button_rect(m: Metrics, i: usize) -> (i32, i32, i32, i32) {
+    (
+        m.pad() + i as i32 * (m.btn() + m.opt_gap()),
+        (m.panel_h() - m.btn()) / 2,
+        m.btn(),
+        m.btn(),
+    )
 }
 
 pub fn palette_cell_rect(m: Metrics, i: usize) -> (i32, i32, i32, i32) {
@@ -789,6 +812,87 @@ fn draw_icon(g: &Canvas, button: usize, x: i32, y: i32, m: Metrics) {
     g.stroke_icon(p.path, ICON_COLOR, width);
 }
 
+/// Draws the icon of a tool variant into a 16-logical-px box at (x, y), on the grid of
+/// the panel icons: widths as a thin, medium or thick stroke, outlines and text sizes
+/// as their shape.
+fn draw_variant_icon(g: &Canvas, variant: Variant, x: i32, y: i32, m: Metrics) {
+    let stroke = match variant {
+        Variant::Arrow { width, .. } | Variant::Pen(width) => match width {
+            0..=2 => 1.0,
+            3..=5 => 2.0,
+            _ => 3.0,
+        },
+        Variant::Rect(_) | Variant::Text(_) => 2.0,
+    };
+    let width = (stroke * m.scale).round().max(1.0);
+    let Some(mut p) = IconPath::new(x as f32, y as f32, m.scale, width) else {
+        return;
+    };
+    match variant {
+        Variant::Arrow { head, .. } => {
+            p.m(3.0, 13.0).l(13.0, 3.0);
+            if head {
+                p.m(8.0, 3.0).l(13.0, 3.0).l(13.0, 8.0);
+            }
+        }
+        Variant::Pen(_) => {
+            p.m(3.0, 13.0).l(13.0, 3.0);
+        }
+        Variant::Rect(Outline::Rect) => {
+            p.m(2.0, 3.0)
+                .l(14.0, 3.0)
+                .l(14.0, 13.0)
+                .l(2.0, 13.0)
+                .close();
+        }
+        Variant::Rect(Outline::Round) => {
+            p.round_rect(2.0, 3.0, 14.0, 13.0, 4.0);
+        }
+        Variant::Rect(Outline::Ellipse) => {
+            p.m(14.0, 8.0).arc(2.0, 3.0, 14.0, 13.0, 0.0, 360.0);
+        }
+        Variant::Text(size) => {
+            // a "T" standing on the baseline, as tall as the size step
+            let (top, half) = match size {
+                0..=16 => (7.0, 2.5),
+                17..=24 => (5.0, 3.25),
+                _ => (3.0, 4.0),
+            };
+            p.m(8.0 - half, top).l(8.0 + half, top);
+            p.m(8.0, top).l(8.0, 13.0);
+        }
+    }
+    g.stroke_icon(p.path, ICON_COLOR, width);
+}
+
+/// The options popover of a tool: a button per variant, `active` highlighted.
+pub fn render_options(
+    variants: &[Variant],
+    active: usize,
+    hover: Option<usize>,
+    m: Metrics,
+) -> Art {
+    let margin = m.panel_margin();
+    let (w, h) = (m.opt_w(variants.len()), m.panel_h());
+    let art = Art::new(w + margin * 2, h + margin * 2);
+    let Some(g) = art.graphics() else { return art };
+
+    let (ox, oy) = (margin as f32, margin as f32);
+    g.fill_round(ox, oy, w as f32, h as f32, m.opt_radius(), BG);
+    for (i, &variant) in variants.iter().enumerate() {
+        let (bx, by, bw, bh) = options_button_rect(m, i);
+        let (x, y) = (ox + bx as f32, oy + by as f32);
+        if active == i {
+            g.fill_round(x, y, bw as f32, bh as f32, m.btn_radius(), ACTIVE);
+        } else if hover == Some(i) {
+            g.fill_round(x, y, bw as f32, bh as f32, m.btn_radius(), HOVER);
+        }
+        let inset = (m.btn() - m.icon()) / 2;
+        draw_variant_icon(&g, variant, x as i32 + inset, y as i32 + inset, m);
+    }
+    art
+}
+
 /// `active` is the button of the selected drawing tool: it stays highlighted.
 pub fn render_panel(hover: Option<usize>, active: Option<usize>, color: u32, m: Metrics) -> Art {
     let margin = m.panel_margin();
@@ -1052,7 +1156,7 @@ pub fn preview(path: &std::path::Path) -> bool {
     let label = render_label("660 × 372", m);
 
     let w = 1000i32;
-    let h = 620i32;
+    let h = 840i32;
     let mut out = vec![0u8; (w * h * 4) as usize];
     for px in out.chunks_mut(4) {
         px[0] = 0x2A;
@@ -1103,6 +1207,42 @@ pub fn preview(path: &std::path::Path) -> bool {
         270,
     );
 
+    // the options of every tool, a hovered one too; the arrow's at 150%
+    let tools = [Tool::Arrow, Tool::Pen, Tool::Rect, Tool::Text];
+    for (row, tool) in tools.into_iter().enumerate() {
+        let art = render_options(tool.variants(), row % 3, Some(2 - row % 3), m);
+        blit(&art, 680, 40 + row as i32 * 52);
+    }
+    let variants = Tool::Arrow.variants();
+    blit(
+        &render_options(variants, 3, None, Metrics::new(144)),
+        680,
+        248,
+    );
+
+    // every arrow variant, at 100% and 150%
+    let styles = Art::new(380, 200);
+    if let Some(g) = styles.graphics() {
+        for (i, v) in variants.iter().enumerate() {
+            let mut tools = crate::config::Tools::default();
+            v.apply(&mut tools);
+            for (j, dpi) in [96u32, 144].into_iter().enumerate() {
+                let width = Metrics::new(dpi).f(crate::draw::stroke_width(tools.arrow_width));
+                let x = 20.0 + i as f32 * 90.0;
+                let y = 20.0 + j as f32 * 95.0;
+                crate::draw::Shape::arrow(
+                    (x, y + 75.0),
+                    (x + 65.0, y),
+                    color_argb("#E11D1D"),
+                    width,
+                    tools.arrow_head,
+                )
+                .paint(&g, 0.0, 0.0);
+            }
+        }
+    }
+    blit(&styles, 40, 620);
+
     // arrows: directions, a short one, a HiDPI one
     let arrows = Art::new(500, 200);
     if let Some(g) = arrows.graphics() {
@@ -1117,7 +1257,7 @@ pub fn preview(path: &std::path::Path) -> bool {
         for (from, to, color, dpi) in shapes {
             let config = crate::config::Tools::default().arrow_width;
             let width = Metrics::new(dpi * 96 / 100).f(crate::draw::stroke_width(config));
-            crate::draw::Shape::arrow(from, to, color, width).paint(&g, 0.0, 0.0);
+            crate::draw::Shape::arrow(from, to, color, width, true).paint(&g, 0.0, 0.0);
         }
     }
     blit(&arrows, 40, 400);

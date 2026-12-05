@@ -23,6 +23,8 @@ From left to right: arrow, pen, rectangle, text, color, undo, save, copy, close.
 
 Click a tool in the panel: the button stays lit and the cursor changes inside the selection, a crosshair for the arrow, the pen and the rectangle, an I-beam for the text. Every tool takes the current color; sizes come from `tools` in the [settings](settings.md).
 
+A right click on a tool opens its options above the panel (below it, when the panel is above the selection): arrow or line, each 2 or 4 pixels thick; pen 2, 4 or 8; rectangle, rounded rectangle or ellipse; text 16, 24 or 36. A pick turns the tool on and is remembered; a text size picked while typing resizes that text. **Esc** or another right click closes the options.
+
 - **Arrow**: drag from where the arrow starts to where it points; the head lands under the cursor.
 - **Pen**: drag to draw a free line.
 - **Rectangle**: drag from one corner to the opposite one. It draws an outline without a fill; `tools.shape` makes it a plain rectangle, a rounded one or an ellipse.
