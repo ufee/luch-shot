@@ -26,6 +26,15 @@ The selection looks lit by a beam: a narrow cone of light comes from the nearest
 
 > **Status:** Windows 10 and 11, x64. Drawing tools: arrow, pen, rectangle, text.
 
+## Why Luch
+
+- **Light.** One exe of about 0.6 MB: no installer, services, runtime or DLLs. Idle, it holds about 2 MB of its own memory and uses no CPU.
+- **Instant.** The screen is captured in one frame the moment you press the key, before the overlay shows: the shot holds exactly what was on screen. The overlay redraws only what changed; the beam takes about 4 ms a frame.
+- **No telemetry.** There is no network code at all: no analytics, accounts, cloud or background updates. Screenshots stay where you saved or pasted them.
+- **Safe.** No admin rights: Luch writes only to your user profile. Open source, written in Rust; GitHub Actions builds releases from a tag, with checksums in `SHA256SUMS.txt`.
+- **Sharp on any screen.** All monitors at once, physical pixels at any scaling; the panel icons and the tray icon are drawn for the screen's DPI.
+- **Pastes anywhere.** The clipboard gets both PNG and a bitmap, so the image pastes into new and old programs alike.
+
 ## Install
 
 Download `Luch-v…-x64.zip` from [Releases](https://github.com/ufee/luch-shot/releases), unpack it, for example to `%LOCALAPPDATA%\Programs\Luch`, and run `luch.exe`. It is one exe with no installer, services or runtime to install; it starts with Windows from then on (turn it off in the tray menu).
