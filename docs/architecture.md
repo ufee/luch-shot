@@ -33,7 +33,7 @@ main.rs ── message loop, hidden main window, tray menu, single instance
 | `log.rs` | Append-only log with one rotation at 1 MB |
 | `winutil.rs` | DIB sections, virtual screen bounds, UTF-16 strings |
 
-`assets/` holds what is compiled into the exe: the tray icon (`luch-32.png`). The panel icons are vector paths in `ui.rs`, drawn at the screen's scale on a 16 px grid, so their lines stay on whole pixels at any DPI.
+`assets/` holds what is compiled into the exe: the tray icon in seven sizes (`luch-16.png` … `luch-48.png`), each drawn on its own pixel grid; `tray.rs` takes the one for the system scale, so the shell does not blur a resampled icon. The panel icons are vector paths in `ui.rs`, drawn at the screen's scale on a 16 px grid, so their lines stay on whole pixels at any DPI.
 
 ## Capture flow
 
