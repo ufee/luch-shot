@@ -1,6 +1,6 @@
 [package]
 name = "luch"
-version = "26.12.0"
+version = "26.12.1"
 edition = "2024"
 description = "Tiny Windows screenshot tool: light-beam selection highlight, copy to clipboard or save PNG"
 license = "MIT"

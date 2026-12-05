@@ -1,5 +1,16 @@
 # Changelog
 
+## v26.12.1
+
+A new mark, bolder strokes, a faster overlay and an autostart fix.
+
+- New icon: the corner of a selection with a beam, crisp in the tray at every scale; `luch.exe` shows it in Explorer, the taskbar and Alt Tab.
+- Arrow and rectangle are thicker by default (3 px); a thick arrow keeps a modest head. Widths set by hand stay as they were.
+- The last drawing tool is remembered between captures.
+- Panel buttons show the chosen variant: arrow or line, frame shape, stroke width, text size.
+- The beam and the drawing repaint several times faster, smoother on large and busy screens.
+- Fixed: starting Luch by hand no longer turns autostart back on after it was switched off in the tray.
+
 ## v26.12
 
 First release, Windows x64.
