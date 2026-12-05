@@ -105,8 +105,10 @@ fn main() {
         }
     }
 
-    let (mut cfg, fresh) = config::Config::load();
-    if fresh && !args.iter().any(|a| a == "--autostart") && autostart::set_enabled(true).is_ok() {
+    // autostart is turned on once, on the first run; later the user's choice stands
+    let (mut cfg, existed) = config::Config::load();
+    if !existed && !args.iter().any(|a| a == "--autostart") && autostart::set_enabled(true).is_ok()
+    {
         cfg.autostart = true;
     }
     if args.iter().any(|a| a == "--register-autostart") {
