@@ -132,7 +132,7 @@ fn main() {
         return;
     }
 
-    let Some(icon) = tray::icon_from_png(include_bytes!("../assets/luch-32.png")) else {
+    let Some(icon) = tray::tray_icon() else {
         log::error("не удалось создать иконку трея");
         return;
     };

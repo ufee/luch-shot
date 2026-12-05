@@ -6,15 +6,46 @@ use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
     DeleteObject, GetDC, HGDIOBJ, ReleaseDC,
 };
+use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIIF_WARNING, NIM_ADD, NIM_DELETE,
     NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, HICON, ICONINFO};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateIconIndirect, DestroyIcon, HICON, ICONINFO, SM_CXSMICON,
+};
 
 use crate::winutil::wide;
 
 pub const TRAY_ID: u32 = 1;
+
+/// Tray icons drawn for each size on its own pixel grid (`scripts/logo_final.py`),
+/// ascending: 100% … 300% of the 16 px small icon.
+const TRAY_ICONS: [(i32, &[u8]); 7] = [
+    (16, include_bytes!("../assets/luch-16.png")),
+    (20, include_bytes!("../assets/luch-20.png")),
+    (24, include_bytes!("../assets/luch-24.png")),
+    (28, include_bytes!("../assets/luch-28.png")),
+    (32, include_bytes!("../assets/luch-32.png")),
+    (40, include_bytes!("../assets/luch-40.png")),
+    (48, include_bytes!("../assets/luch-48.png")),
+];
+
+/// The drawn size the shell shows unscaled: the smallest one that covers `want` px,
+/// so an in-between scale is only ever scaled down.
+fn tray_png(want: i32) -> &'static [u8] {
+    TRAY_ICONS
+        .iter()
+        .find(|(size, _)| *size >= want)
+        .unwrap_or(&TRAY_ICONS[TRAY_ICONS.len() - 1])
+        .1
+}
+
+/// Tray icon for the system scale, so the shell does not resample a 32 px one into a blur.
+pub fn tray_icon() -> Option<HICON> {
+    let want = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
+    icon_from_png(tray_png(want))
+}
 
 /// Application icon from PNG (32-bit, alpha).
 pub fn icon_from_png(bytes: &[u8]) -> Option<HICON> {
@@ -115,4 +146,38 @@ fn copy_utf16(dst: &mut [u16], text: &str) {
     let n = src.len().saturating_sub(1).min(dst.len().saturating_sub(1));
     dst[..n].copy_from_slice(&src[..n]);
     dst[n] = 0;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn width(png: &[u8]) -> u32 {
+        image::load_from_memory(png).unwrap().width()
+    }
+
+    #[test]
+    fn tray_png_covers_the_scale() {
+        // 100%, 125%, 150%, 175%, 200%, 225% (36 → 40), 300%, beyond the largest
+        let cases = [
+            (16, 16),
+            (20, 20),
+            (24, 24),
+            (28, 28),
+            (32, 32),
+            (36, 40),
+            (48, 48),
+            (64, 48),
+        ];
+        for (want, got) in cases {
+            assert_eq!(width(tray_png(want)), got, "want {want}");
+        }
+    }
+
+    #[test]
+    fn tray_icons_are_their_declared_size() {
+        for (size, png) in TRAY_ICONS {
+            assert_eq!(width(png), size as u32);
+        }
+    }
 }
