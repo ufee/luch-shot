@@ -651,6 +651,9 @@ struct IconPath {
     oy: f32,
     scale: f32,
     half: f32,
+    /// Snap each point to the pixel grid; off for all-diagonal icons, where snapping
+    /// points one by one only skews the lines.
+    snap: bool,
     last: (f32, f32),
 }
 
@@ -666,12 +669,22 @@ impl IconPath {
             oy,
             scale,
             half: width / 2.0,
+            snap: true,
             last: (0.0, 0.0),
         })
     }
 
+    /// Keeps the exact geometry: points are scaled, not snapped.
+    fn unsnapped(mut self) -> Self {
+        self.snap = false;
+        self
+    }
+
     /// Device coordinate of a grid coordinate: the stroke's near edge lands on a whole pixel.
     fn snap(&self, c: f32) -> f32 {
+        if !self.snap {
+            return c * self.scale;
+        }
         (c * self.scale - self.half).round() + self.half
     }
 
@@ -748,46 +761,116 @@ impl Drop for IconPath {
     }
 }
 
-/// Draws the icon of panel button `button` into a 16-logical-px box at (x, y).
-fn draw_icon(g: &Canvas, button: usize, x: i32, y: i32, m: Metrics) {
-    let width = (2.0 * m.scale).round();
-    let Some(mut p) = IconPath::new(x as f32, y as f32, m.scale, width) else {
+/// What the panel's tool buttons show: the variant each tool draws now, by button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PanelLook(pub [Variant; 4]);
+
+impl PanelLook {
+    pub fn new(tools: &crate::config::Tools) -> PanelLook {
+        PanelLook([Tool::Arrow, Tool::Pen, Tool::Rect, Tool::Text].map(|t| {
+            let variants = t.variants();
+            variants[t.variant_index(tools).min(variants.len() - 1)]
+        }))
+    }
+}
+
+/// A stroke width step as an icon stroke in grid units: thin, medium or thick.
+fn width_stroke(width: u8) -> f32 {
+    match width {
+        0..=3 => 1.0,
+        4..=5 => 2.0,
+        _ => 3.0,
+    }
+}
+
+/// The height and half width of the "T" for the small, medium and large text sizes:
+/// the popover spreads them wide, the panel keeps even the small one a readable letter.
+const TEXT_STEPS_POPOVER: [(f32, f32); 3] = [(6.0, 2.5), (8.0, 3.25), (10.0, 4.0)];
+const TEXT_STEPS_PANEL: [(f32, f32); 3] = [(7.0, 3.0), (8.5, 3.5), (10.0, 4.0)];
+
+/// A "T" centered in the icon box, as tall as the text size step.
+fn add_text(p: &mut IconPath, size: u8, steps: [(f32, f32); 3]) {
+    let (height, half) = match size {
+        0..=16 => steps[0],
+        17..=24 => steps[1],
+        _ => steps[2],
+    };
+    let (top, bottom) = (8.0 - height / 2.0, 8.0 + height / 2.0);
+    p.m(8.0 - half, top).l(8.0 + half, top);
+    p.m(8.0, top).l(8.0, bottom);
+}
+
+/// An outline on the icon grid, as the rectangle tool draws it.
+fn add_outline(p: &mut IconPath, kind: Outline) {
+    match kind {
+        Outline::Rect => {
+            p.m(2.0, 3.0)
+                .l(14.0, 3.0)
+                .l(14.0, 13.0)
+                .l(2.0, 13.0)
+                .close();
+        }
+        Outline::Round => {
+            p.round_rect(2.0, 3.0, 14.0, 13.0, 4.0);
+        }
+        Outline::Ellipse => {
+            p.m(14.0, 8.0).arc(2.0, 3.0, 14.0, 13.0, 0.0, 360.0);
+        }
+    }
+}
+
+/// An arrow, or a plain line without the head, on the icon grid.
+fn add_arrow(p: &mut IconPath, head: bool) {
+    p.m(3.0, 13.0).l(13.0, 3.0);
+    if head {
+        p.m(8.0, 3.0).l(13.0, 3.0).l(13.0, 8.0);
+    }
+}
+
+/// Draws the icon of panel button `button` into a 16-logical-px box at (x, y); the tool
+/// buttons show the variant in `look`.
+fn draw_icon(g: &Canvas, button: usize, look: PanelLook, x: i32, y: i32, m: Metrics) {
+    let variant = look.0.get(button).copied();
+    // a thick arrow gets a bolder icon
+    let stroke = match variant {
+        Some(Variant::Arrow { width, .. }) => 1.0 + width_stroke(width),
+        _ => 2.0,
+    };
+    let width = (stroke * m.scale).round();
+    let Some(p) = IconPath::new(x as f32, y as f32, m.scale, width) else {
         return;
     };
-    match button {
-        // arrow
-        0 => {
-            p.m(3.0, 13.0).l(13.0, 3.0);
-            p.m(8.0, 3.0).l(13.0, 3.0).l(13.0, 8.0);
-        }
-        // pen
-        1 => {
+    // the pen is all diagonals: snapped points would skew its body and tip
+    let mut p = if button == 1 { p.unsnapped() } else { p };
+    match (button, variant) {
+        (0, Some(Variant::Arrow { head, .. })) => add_arrow(&mut p, head),
+        // pen: a body 3 units wide, the tip on its axis, a ferrule below the top, and
+        // the line it draws, as thick as the width step
+        (1, Some(Variant::Pen(line))) => {
             p.m(2.0, 14.0)
-                .l(5.0, 13.0)
-                .l(14.0, 4.0)
-                .l(12.0, 2.0)
-                .l(3.0, 11.0)
+                .l(6.0, 13.0)
+                .l(14.0, 5.0)
+                .l(11.0, 2.0)
+                .l(3.0, 10.0)
                 .close();
-            p.m(11.0, 3.0).l(13.0, 5.0);
+            p.m(9.0, 4.0).l(12.0, 7.0);
+            let line_w = (width_stroke(line) * m.scale).round().max(1.0);
+            if let Some(mut l) = IconPath::new(x as f32, y as f32, m.scale, line_w) {
+                l.m(9.0, 14.0).l(14.0, 14.0);
+                g.stroke_icon(l.path, ICON_COLOR, line_w);
+            }
         }
-        // rectangle
-        2 => {
-            p.round_rect(2.0, 3.0, 14.0, 13.0, 2.0);
-        }
-        // text
-        3 => {
-            p.m(4.0, 3.0).l(12.0, 3.0);
-            p.m(8.0, 3.0).l(8.0, 13.0);
-        }
+        (2, Some(Variant::Rect(kind))) => add_outline(&mut p, kind),
+        (3, Some(Variant::Text(size))) => add_text(&mut p, size, TEXT_STEPS_PANEL),
         // undo
-        5 => {
+        (5, _) => {
             p.m(5.0, 8.0).l(2.0, 5.0).l(5.0, 2.0);
             p.m(2.0, 5.0)
                 .arc(5.0, 5.0, 14.0, 14.0, 270.0, 180.0)
                 .l(6.0, 14.0);
         }
         // save
-        6 => {
+        (6, _) => {
             p.m(8.0, 2.0).l(8.0, 10.0);
             p.m(5.0, 7.0).l(8.0, 10.0).l(11.0, 7.0);
             p.m(4.0, 12.0)
@@ -796,14 +879,14 @@ fn draw_icon(g: &Canvas, button: usize, x: i32, y: i32, m: Metrics) {
                 .l(12.0, 12.0);
         }
         // copy
-        7 => {
+        (7, _) => {
             p.round_rect(7.0, 7.0, 14.0, 14.0, 1.5);
             p.m(2.0, 11.0)
                 .arc(2.0, 2.0, 5.0, 5.0, 180.0, 90.0)
                 .l(11.0, 2.0);
         }
         // close
-        8 => {
+        (8, _) => {
             p.m(3.0, 3.0).l(13.0, 13.0);
             p.m(13.0, 3.0).l(3.0, 13.0);
         }
@@ -817,11 +900,7 @@ fn draw_icon(g: &Canvas, button: usize, x: i32, y: i32, m: Metrics) {
 /// as their shape.
 fn draw_variant_icon(g: &Canvas, variant: Variant, x: i32, y: i32, m: Metrics) {
     let stroke = match variant {
-        Variant::Arrow { width, .. } | Variant::Pen(width) => match width {
-            0..=2 => 1.0,
-            3..=5 => 2.0,
-            _ => 3.0,
-        },
+        Variant::Arrow { width, .. } | Variant::Pen(width) => width_stroke(width),
         Variant::Rect(_) | Variant::Text(_) => 2.0,
     };
     let width = (stroke * m.scale).round().max(1.0);
@@ -829,38 +908,10 @@ fn draw_variant_icon(g: &Canvas, variant: Variant, x: i32, y: i32, m: Metrics) {
         return;
     };
     match variant {
-        Variant::Arrow { head, .. } => {
-            p.m(3.0, 13.0).l(13.0, 3.0);
-            if head {
-                p.m(8.0, 3.0).l(13.0, 3.0).l(13.0, 8.0);
-            }
-        }
-        Variant::Pen(_) => {
-            p.m(3.0, 13.0).l(13.0, 3.0);
-        }
-        Variant::Rect(Outline::Rect) => {
-            p.m(2.0, 3.0)
-                .l(14.0, 3.0)
-                .l(14.0, 13.0)
-                .l(2.0, 13.0)
-                .close();
-        }
-        Variant::Rect(Outline::Round) => {
-            p.round_rect(2.0, 3.0, 14.0, 13.0, 4.0);
-        }
-        Variant::Rect(Outline::Ellipse) => {
-            p.m(14.0, 8.0).arc(2.0, 3.0, 14.0, 13.0, 0.0, 360.0);
-        }
-        Variant::Text(size) => {
-            // a "T" standing on the baseline, as tall as the size step
-            let (top, half) = match size {
-                0..=16 => (7.0, 2.5),
-                17..=24 => (5.0, 3.25),
-                _ => (3.0, 4.0),
-            };
-            p.m(8.0 - half, top).l(8.0 + half, top);
-            p.m(8.0, top).l(8.0, 13.0);
-        }
+        Variant::Arrow { head, .. } => add_arrow(&mut p, head),
+        Variant::Pen(_) => add_arrow(&mut p, false),
+        Variant::Rect(kind) => add_outline(&mut p, kind),
+        Variant::Text(size) => add_text(&mut p, size, TEXT_STEPS_POPOVER),
     }
     g.stroke_icon(p.path, ICON_COLOR, width);
 }
@@ -894,7 +945,13 @@ pub fn render_options(
 }
 
 /// `active` is the button of the selected drawing tool: it stays highlighted.
-pub fn render_panel(hover: Option<usize>, active: Option<usize>, color: u32, m: Metrics) -> Art {
+pub fn render_panel(
+    hover: Option<usize>,
+    active: Option<usize>,
+    color: u32,
+    look: PanelLook,
+    m: Metrics,
+) -> Art {
     let margin = m.panel_margin();
     let (pw, ph) = (m.panel_w(), m.panel_h());
     let art = Art::new(pw + margin * 2, ph + margin * 2);
@@ -927,7 +984,7 @@ pub fn render_panel(hover: Option<usize>, active: Option<usize>, color: u32, m: 
                 g.fill_round(x, y, bw as f32, bh as f32, m.btn_radius(), HOVER);
             }
             let inset = (m.btn() - m.icon()) / 2;
-            draw_icon(&g, i, x as i32 + inset, y as i32 + inset, m);
+            draw_icon(&g, i, look, x as i32 + inset, y as i32 + inset, m);
         }
     }
 
@@ -1150,8 +1207,28 @@ pub fn preview(path: &std::path::Path) -> bool {
         Some(g) => g,
         None => return false,
     };
+    // the tool buttons follow the variant: the default, then the other looks
+    let look = PanelLook::new(&crate::config::Tools::default());
+    let medium = PanelLook([
+        Variant::Arrow {
+            head: false,
+            width: 3,
+        },
+        Variant::Pen(4),
+        Variant::Rect(Outline::Ellipse),
+        Variant::Text(24),
+    ]);
+    let large = PanelLook([
+        Variant::Arrow {
+            head: true,
+            width: 4,
+        },
+        Variant::Pen(8),
+        Variant::Rect(Outline::Round),
+        Variant::Text(36),
+    ]);
     let m = Metrics::new(96);
-    let panel = render_panel(Some(7), Some(0), color_argb("#E11D1D"), m);
+    let panel = render_panel(Some(7), Some(0), color_argb("#E11D1D"), look, m);
     let palette = render_palette(1, Some(3), m);
     let label = render_label("660 × 372", m);
 
@@ -1197,12 +1274,18 @@ pub fn preview(path: &std::path::Path) -> bool {
     blit(&palette, 460, 40);
     // HiDPI: the icons must stay on whole pixels at fractional scales too
     blit(
-        &render_panel(None, Some(0), color_argb("#E11D1D"), Metrics::new(144)),
+        &render_panel(
+            None,
+            Some(0),
+            color_argb("#E11D1D"),
+            medium,
+            Metrics::new(144),
+        ),
         40,
         190,
     );
     blit(
-        &render_panel(None, None, color_argb("#E11D1D"), Metrics::new(192)),
+        &render_panel(None, None, color_argb("#E11D1D"), large, Metrics::new(192)),
         40,
         270,
     );

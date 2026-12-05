@@ -253,10 +253,108 @@ impl Beam {
     }
 }
 
-/// Paints the dimmed screen, the beam and the bright selection into `out` within `area`.
-/// All buffers are BGRA rows of `width` pixels.
+/// Below this many pixels a frame is painted on the calling thread: starting the
+/// workers would cost more than they save.
+const PARALLEL_MIN_PX: i64 = 150_000;
+
+/// At most this many threads paint one frame.
+const MAX_WORKERS: usize = 8;
+
+fn workers() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .clamp(1, MAX_WORKERS)
+    })
+}
+
+/// Paints the dimmed screen, the beam and the bright selection into `out` within
+/// `rects`. All buffers are BGRA rows of `width` pixels.
+///
+/// A large frame is split into bands of rows, one per worker thread, balanced by the
+/// pixels to paint; every pixel depends on its position only, so the result is the
+/// same as on one thread.
 pub fn paint(
     out: &mut [u8],
+    base: &[u8],
+    dim: &[u8],
+    width: i32,
+    rects: &[Rect],
+    beam: Option<&Beam>,
+    sel: Option<Rect>,
+) {
+    let total: i64 = rects.iter().map(|r| r.w as i64 * r.h as i64).sum();
+    let threads = workers();
+    let Some(span) = rows_of(rects).filter(|_| threads > 1 && total >= PARALLEL_MIN_PX) else {
+        for r in rects {
+            paint_area(out, 0, base, dim, width, *r, beam, sel);
+        }
+        return;
+    };
+
+    // pixels to paint per row, then band edges at equal shares of them
+    let (y0, y1) = span;
+    let mut per_row = vec![0i64; (y1 - y0) as usize];
+    for r in rects {
+        for n in &mut per_row[(r.y - y0) as usize..(r.y + r.h - y0) as usize] {
+            *n += r.w as i64;
+        }
+    }
+    let mut edges = vec![y0];
+    let mut acc = 0i64;
+    for (i, n) in per_row.iter().enumerate() {
+        acc += n;
+        if acc * threads as i64 >= total * edges.len() as i64 && edges.len() < threads {
+            edges.push(y0 + i as i32 + 1);
+        }
+    }
+    edges.push(y1);
+    edges.dedup();
+
+    let stride = width as usize * 4;
+    let mut rest = &mut out[y0 as usize * stride..y1 as usize * stride];
+    std::thread::scope(|scope| {
+        for pair in edges.windows(2) {
+            let (b0, b1) = (pair[0], pair[1]);
+            let (band, tail) = std::mem::take(&mut rest).split_at_mut((b1 - b0) as usize * stride);
+            rest = tail;
+            let mut job = move || {
+                for r in rects {
+                    let top = r.y.max(b0);
+                    let bottom = (r.y + r.h).min(b1);
+                    if top < bottom {
+                        let part = Rect {
+                            y: top,
+                            h: bottom - top,
+                            ..*r
+                        };
+                        paint_area(band, b0, base, dim, width, part, beam, sel);
+                    }
+                }
+            };
+            // the last band runs here, the rest on workers
+            if b1 == y1 {
+                job();
+            } else {
+                scope.spawn(job);
+            }
+        }
+    });
+}
+
+/// The rows `rects` cover: `top..bottom`.
+fn rows_of(rects: &[Rect]) -> Option<(i32, i32)> {
+    let top = rects.iter().map(|r| r.y).min()?;
+    let bottom = rects.iter().map(|r| r.y + r.h).max()?;
+    (top < bottom).then_some((top, bottom))
+}
+
+/// Paints one area; `out` holds the frame's rows from `oy` on.
+#[allow(clippy::too_many_arguments)]
+fn paint_area(
+    out: &mut [u8],
+    oy: i32,
     base: &[u8],
     dim: &[u8],
     width: i32,
@@ -264,31 +362,35 @@ pub fn paint(
     beam: Option<&Beam>,
     sel: Option<Rect>,
 ) {
+    if area.w <= 0 || area.h <= 0 {
+        return;
+    }
     let stride = width as usize * 4;
-    let (ax0, ax1) = (area.x, area.x + area.w);
+    let (ax0, ax1) = (area.x as usize * 4, (area.x + area.w) as usize * 4);
     for y in area.y..area.y + area.h {
-        let row = y as usize * stride;
-        let (a, b) = (row + ax0 as usize * 4, row + ax1 as usize * 4);
-        out[a..b].copy_from_slice(&dim[a..b]);
+        let (row, orow) = (y as usize * stride, (y - oy) as usize * stride);
+        out[orow + ax0..orow + ax1].copy_from_slice(&dim[row + ax0..row + ax1]);
     }
 
     if let Some(beam) = beam {
-        paint_beam(out, base, dim, width, area, beam, sel);
+        paint_beam(out, oy, base, dim, width, area, beam, sel);
     }
 
     if let Some(s) = sel
         && let Some(r) = crate::app::intersect_rect(s, area)
     {
+        let (x0, x1) = (r.x as usize * 4, (r.x + r.w) as usize * 4);
         for y in r.y..r.y + r.h {
-            let row = y as usize * stride;
-            let (a, b) = (row + r.x as usize * 4, row + (r.x + r.w) as usize * 4);
-            out[a..b].copy_from_slice(&base[a..b]);
+            let (row, orow) = (y as usize * stride, (y - oy) as usize * stride);
+            out[orow + x0..orow + x1].copy_from_slice(&base[row + x0..row + x1]);
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_beam(
     out: &mut [u8],
+    oy: i32,
     base: &[u8],
     dim: &[u8],
     width: i32,
@@ -362,25 +464,44 @@ fn paint_beam(
             Some(s) if y >= s.y && y < s.y + s.h => [(s0, s1.min(s.x)), (s0.max(s.x + s.w), s1)],
             _ => [(s0, s1), (0, 0)],
         };
-        let row = y as usize * stride;
+        let (row, orow) = (y as usize * stride, (y - oy) as usize * stride);
         for (p0, p1) in pieces {
-            for x in p0..p1 {
+            if p0 >= p1 {
+                continue;
+            }
+            let (a, b) = (p0 as usize * 4, p1 as usize * 4);
+            let dst = out[orow + a..orow + b].as_chunks_mut::<4>().0;
+            let src_dim = dim[row + a..row + b].as_chunks::<4>().0;
+            let src_base = base[row + a..row + b].as_chunks::<4>().0;
+            // one grid cell at a time: the light steps by a constant inside it
+            let mut x = p0;
+            let mut k = 0usize;
+            while x < p1 {
                 let gx = x / GRID;
+                let cell_end = ((gx + 1) * GRID).min(p1);
                 let i = (gx - gx0) as usize;
                 let (v0, v1) = (row_vals[i], row_vals[i + 1]);
-                let v = v0 + (v1 - v0) / GRID * (x - gx * GRID);
-                let lv = v >> 8; // 0..256
-                if lv <= 0 {
-                    continue;
+                let step = (v1 - v0) / GRID;
+                let n = (cell_end - x) as usize;
+                if v0.max(v1) >> 8 > 0 {
+                    let mut v = v0 + step * (x - gx * GRID);
+                    for j in k..k + n {
+                        let lv = v >> 8; // 0..256
+                        v += step;
+                        if lv <= 0 {
+                            continue;
+                        }
+                        let m = (lv * reveal) >> 8;
+                        let (o, d, bp) = (&mut dst[j], &src_dim[j], &src_base[j]);
+                        for c in 0..3 {
+                            let (d, bc) = (d[c] as i32, bp[c] as i32);
+                            let px = d + (((bc - d) * m) >> 8) + ((lv * glow[c]) >> 8);
+                            o[c] = px.clamp(0, 255) as u8;
+                        }
+                    }
                 }
-                let m = (lv * reveal) >> 8;
-                let o = row + x as usize * 4;
-                for c in 0..3 {
-                    let d = dim[o + c] as i32;
-                    let bc = base[o + c] as i32;
-                    let px = d + (((bc - d) * m) >> 8) + ((lv * glow[c]) >> 8);
-                    out[o + c] = px.clamp(0, 255) as u8;
-                }
+                k += n;
+                x = cell_end;
             }
         }
     }
@@ -430,7 +551,7 @@ pub fn preview(src: &std::path::Path, dst: &std::path::Path, look: Look) -> bool
     let full = Rect { x: 0, y: 0, w, h };
     let beam = Beam::with_look(sel, full, m, look);
     let mut out = vec![0u8; base.len()];
-    paint(&mut out, &base, &dim, w, full, beam.as_ref(), Some(sel));
+    paint(&mut out, &base, &dim, w, &[full], beam.as_ref(), Some(sel));
 
     // the selection border: white at 60%
     let stroke = m.stroke().round() as i32;
@@ -550,5 +671,190 @@ mod tests {
             h: 50,
         };
         assert!(Beam::new(r, SCREEN, m).is_none());
+    }
+
+    /// A noisy BGRA snapshot of `w` x `h` and its dimmed copy.
+    fn snapshot(w: i32, h: i32) -> (Vec<u8>, Vec<u8>) {
+        let mut s = 0x2545_F491_u32;
+        let base: Vec<u8> = (0..w * h * 4)
+            .map(|_| {
+                s ^= s << 13;
+                s ^= s >> 17;
+                s ^= s << 5;
+                s as u8
+            })
+            .collect();
+        let mut dim = vec![0u8; base.len()];
+        dim_into(&base, &mut dim);
+        (base, dim)
+    }
+
+    /// Frames of a selection dragged across the screen: (selection, its beam).
+    fn sweep(frames: i32) -> Vec<(Rect, Beam)> {
+        let m = Metrics::new(144);
+        (0..frames)
+            .filter_map(|i| {
+                let s = Rect {
+                    x: 200 + i * 1800 / frames,
+                    y: 500 + i * 600 / frames,
+                    w: 520,
+                    h: 340,
+                };
+                Beam::new(s, SCREEN, m).map(|b| (s, b))
+            })
+            .collect()
+    }
+
+    /// Frame time of the beam over the whole screen, release build:
+    /// `cargo test --release beam_bench -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn beam_bench() {
+        let (w, h) = (SCREEN.w, SCREEN.h);
+        let (base, dim) = snapshot(w, h);
+        let mut out = vec![0u8; base.len()];
+        let frames = sweep(120);
+        // the overlay repaints in bands of 16 rows: the whole screen, or the cone only
+        let screen_bands: Vec<Rect> = (0..h)
+            .step_by(16)
+            .map(|y| Rect {
+                x: 0,
+                y,
+                w,
+                h: 16.min(h - y),
+            })
+            .collect();
+        let cone_bands = |b: &Beam| -> Vec<Rect> {
+            screen_bands
+                .iter()
+                .filter_map(|r| {
+                    let spans = (r.y..r.y + r.h).filter_map(|y| b.span(y));
+                    let (lo, hi) = spans.fold((i32::MAX, i32::MIN), |(lo, hi), (s0, s1)| {
+                        (lo.min(s0), hi.max(s1))
+                    });
+                    (lo < hi).then_some(Rect {
+                        x: lo,
+                        w: hi - lo,
+                        ..*r
+                    })
+                })
+                .collect()
+        };
+        for (name, cone) in [("screen", false), ("cone", true)] {
+            let mut times = Vec::new();
+            let mut px = 0i64;
+            for _ in 0..3 {
+                for (s, b) in &frames {
+                    let rects = if cone {
+                        cone_bands(b)
+                    } else {
+                        screen_bands.clone()
+                    };
+                    px += rects.iter().map(|r| r.w as i64 * r.h as i64).sum::<i64>();
+                    let t = std::time::Instant::now();
+                    paint(&mut out, &base, &dim, w, &rects, Some(b), Some(*s));
+                    times.push(t.elapsed().as_secs_f64() * 1000.0);
+                }
+            }
+            let mpx = px as f64 / times.len() as f64 / 1e6;
+            times.sort_by(f64::total_cmp);
+            let avg = times.iter().sum::<f64>() / times.len() as f64;
+            let p95 = times[times.len() * 95 / 100];
+            println!("beam {name} {mpx:.2} Mpx: avg {avg:.2} ms, p95 {p95:.2} ms");
+        }
+    }
+
+    /// The light blend as it was written first, pixel by pixel: the fast path must
+    /// give the same bytes.
+    fn reference(base: &[u8], dim: &[u8], w: i32, area: Rect, beam: &Beam, sel: Rect) -> Vec<u8> {
+        let mut out = dim.to_vec();
+        let l = &beam.look;
+        let reveal = (l.reveal * 256.0) as i32;
+        let glow = l.glow.map(|g| g as i32);
+        let gs = |x: i32, y: i32| (beam.light(x as f32 + 0.5, y as f32 + 0.5) * 65536.0) as i32;
+        for y in area.y..area.y + area.h {
+            let Some((s0, s1)) = beam.span(y) else {
+                continue;
+            };
+            let gy = y / GRID;
+            let fy = y - gy * GRID;
+            for x in s0.max(area.x)..s1.min(area.x + area.w) {
+                if sel.x <= x && x < sel.x + sel.w && sel.y <= y && y < sel.y + sel.h {
+                    continue;
+                }
+                let gx = x / GRID;
+                let at = |gx: i32| {
+                    let (t, b) = (gs(gx * GRID, gy * GRID), gs(gx * GRID, gy * GRID + GRID));
+                    t + (b - t) / GRID * fy
+                };
+                let (v0, v1) = (at(gx), at(gx + 1));
+                let lv = (v0 + (v1 - v0) / GRID * (x - gx * GRID)) >> 8;
+                if lv <= 0 {
+                    continue;
+                }
+                let m = (lv * reveal) >> 8;
+                let o = (y * w + x) as usize * 4;
+                for c in 0..3 {
+                    let (d, bc) = (dim[o + c] as i32, base[o + c] as i32);
+                    let px = d + (((bc - d) * m) >> 8) + ((lv * glow[c]) >> 8);
+                    out[o + c] = px.clamp(0, 255) as u8;
+                }
+            }
+        }
+        for y in sel.y..sel.y + sel.h {
+            let o = (y * w + sel.x) as usize * 4;
+            let n = sel.w as usize * 4;
+            out[o..o + n].copy_from_slice(&base[o..o + n]);
+        }
+        out
+    }
+
+    #[test]
+    fn fast_parallel_paint_matches_the_reference() {
+        let (w, h) = (SCREEN.w, SCREEN.h);
+        let (base, dim) = snapshot(w, h);
+        for (s, b) in sweep(5) {
+            // ragged bands, some sharing rows, all over the screen: workers kick in
+            let rects: Vec<Rect> = (0..h)
+                .step_by(16)
+                .flat_map(|y| {
+                    let hh = 16.min(h - y);
+                    [
+                        Rect {
+                            x: 0,
+                            y,
+                            w: w / 2 + 7,
+                            h: hh,
+                        },
+                        Rect {
+                            x: w / 2 - 5,
+                            y,
+                            w: w / 2 + 5,
+                            h: hh,
+                        },
+                    ]
+                })
+                .collect();
+            let mut out = vec![0u8; base.len()];
+            paint(&mut out, &base, &dim, w, &rects, Some(&b), Some(s));
+            assert!(out == reference(&base, &dim, w, SCREEN, &b, s), "{s:?}");
+            // a small area stays on this thread
+            let small = Rect {
+                x: s.x - 40,
+                y: s.y - 30,
+                w: 90,
+                h: 70,
+            };
+            let mut out = dim.clone();
+            paint(&mut out, &base, &dim, w, &[small], Some(&b), Some(s));
+            let want = reference(&base, &dim, w, small, &b, s);
+            let row = |buf: &[u8], y: i32| {
+                let o = (y * w + small.x) as usize * 4;
+                buf[o..o + small.w as usize * 4].to_vec()
+            };
+            for y in small.y..small.y + small.h {
+                assert_eq!(row(&out, y), row(&want, y), "row {y}");
+            }
+        }
     }
 }

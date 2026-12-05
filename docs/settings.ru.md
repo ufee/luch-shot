@@ -10,6 +10,7 @@
 
 ```json
 {
+  "version": 1,
   "color": "#E11D1D",
   "save_dir": "%USERPROFILE%\\Downloads",
   "filename_prefix": "luch",
@@ -17,7 +18,7 @@
   "hotkey": "PrintScreen",
   "copy_after_capture": false,
   "beam": true,
-  "tools": { "shape": "rect", "pencil_width": 2, "arrow_width": 2, "arrow_head": true, "rect_width": 2, "text_size": 16 }
+  "tools": { "tool": "", "shape": "rect", "pencil_width": 2, "arrow_width": 3, "arrow_head": true, "rect_width": 3, "text_size": 16 }
 }
 ```
 
@@ -28,6 +29,8 @@
 | `filename_prefix` | Имена файлов — `<префикс>_ГГГГ-ММ-ДД_ЧЧ-ММ-СС.png`; если имя занято, добавляется `-1`, `-2` и так далее |
 | `autostart` | Запуск вместе с Windows, то же, что пункт меню трея |
 | `beam` | Рисовать луч над выделением, то же, что «Показывать луч» в меню трея |
+| `version` | Формат файла, его ведёт Luch; руками не менять |
+| `tools.tool` | Последний выбранный инструмент, с ним открывается следующий снимок: `arrow`, `pen`, `rect`, `text` или пусто — без инструмента |
 | `tools.arrow_width`, `tools.pencil_width`, `tools.rect_width` | Толщина стрелки, карандаша и прямоугольника в логических пикселях, от 1 до 16 |
 | `tools.arrow_head` | Стрелка рисуется с наконечником; `false` превращает её в простую линию |
 | `tools.shape` | Контур прямоугольника: `rect`, `round` (скруглённые углы) или `ellipse` |

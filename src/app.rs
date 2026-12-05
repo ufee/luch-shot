@@ -28,6 +28,9 @@ use crate::ui::{self, Art, Metrics};
 use crate::winutil::{Dib, pcw, wide};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 
+/// What the panel picture was drawn for: hover, active tool button, color, look.
+type PanelKey = (Option<usize>, Option<usize>, u32, ui::PanelLook);
+
 pub const OVERLAY_CLASS: &str = "LuchOverlay";
 pub const MAIN_CLASS: &str = "LuchMain";
 pub const HOTKEY_ID: i32 = 1;
@@ -394,7 +397,7 @@ pub struct Overlay {
     typing: Option<Shape>,
     /// The first half of a UTF-16 surrogate pair from WM_CHAR.
     surrogate: Option<u16>,
-    panel_art: Option<(Option<usize>, Option<usize>, u32, Art)>,
+    panel_art: Option<(PanelKey, Art)>,
     palette_art: Option<(usize, Art)>,
     options_art: Option<(Tool, usize, Option<usize>, Art)>,
     label_art: Option<(String, Art)>,
@@ -869,15 +872,20 @@ impl Overlay {
         }
     }
 
-    fn ensure_panel(&mut self, color: u32) {
-        let key = (self.hover, self.tool.map(Tool::button), color);
+    fn ensure_panel(&mut self, color: u32, tools: &Tools) {
+        let key = (
+            self.hover,
+            self.tool.map(Tool::button),
+            color,
+            ui::PanelLook::new(tools),
+        );
         let stale = match &self.panel_art {
-            Some((h, t, c, _)) => (*h, *t, *c) != key,
+            Some((k, _)) => *k != key,
             None => true,
         };
         if stale {
-            let art = ui::render_panel(key.0, key.1, key.2, self.m);
-            self.panel_art = Some((key.0, key.1, key.2, art));
+            let art = ui::render_panel(key.0, key.1, key.2, key.3, self.m);
+            self.panel_art = Some((key, art));
         }
     }
 
@@ -974,18 +982,15 @@ impl Overlay {
             let _ = GdiFlush();
         }
         let width = self.width;
-        let out = self.back.as_mut_slice();
-        for r in &dirty {
-            beam::paint(
-                out,
-                self.base.as_slice(),
-                self.dim_bg.as_slice(),
-                width,
-                *r,
-                now.beam.as_ref(),
-                sel,
-            );
-        }
+        beam::paint(
+            self.back.as_mut_slice(),
+            self.base.as_slice(),
+            self.dim_bg.as_slice(),
+            width,
+            &dirty,
+            now.beam.as_ref(),
+            sel,
+        );
         if now.beam.is_some() {
             self.perf.beam_ms.push(ms_since(started));
         }
@@ -1004,8 +1009,13 @@ impl Overlay {
                     if !inside.is_empty() {
                         let cut = region(&inside);
                         g.clip(cut);
+                        // a shape away from every repainted area draws nothing: skip it
+                        // (text and long strokes cost the most to lay out)
                         for shape in self.shapes.iter().chain(&self.draft).chain(&self.typing) {
-                            shape.paint(&g, 0.0, 0.0);
+                            let b = shape.bounds();
+                            if inside.iter().any(|&r| intersect_rect(r, b).is_some()) {
+                                shape.paint(&g, 0.0, 0.0);
+                            }
                         }
                         if let Some((x, y, w, h)) = self.typing.as_ref().and_then(Shape::caret) {
                             g.fill_rect(x.round(), y.round(), w, h.round(), color);
@@ -1033,8 +1043,8 @@ impl Overlay {
                 }
 
                 if self.mode.panel_ready() || self.mode == Mode::Drawing {
-                    self.ensure_panel(color);
-                    if let Some((_, _, _, art)) = &self.panel_art {
+                    self.ensure_panel(color, tools);
+                    if let Some((_, art)) = &self.panel_art {
                         let (px, py) = self.panel_pos;
                         let margin = self.m.panel_margin();
                         g.draw_image(art.bmp, px - margin, py - margin, art.w, art.h);
@@ -1298,7 +1308,8 @@ impl App {
             return;
         }
         match Overlay::open(std::time::Instant::now(), self.cfg.beam) {
-            Ok(overlay) => {
+            Ok(mut overlay) => {
+                overlay.tool = Tool::from_config(&self.cfg.tools.tool);
                 let hwnd = overlay.hwnd;
                 self.overlay = Some(overlay);
                 unsafe {
@@ -1527,6 +1538,7 @@ impl App {
         let tool = overlay.options_tool;
         if let Some(variant) = tool.variants().get(index) {
             variant.apply(&mut self.cfg.tools);
+            self.cfg.tools.tool = tool.config_name().into();
             if let Err(e) = self.cfg.save() {
                 log::warn(&format!("конфиг: {e}"));
             }
@@ -1552,6 +1564,11 @@ impl App {
         overlay.commit_text();
         overlay.tool = (overlay.tool != Some(tool)).then_some(tool);
         overlay.mark_ui();
+        // the next capture starts with the same tool, or with none
+        self.cfg.tools.tool = overlay.tool.map_or("", Tool::config_name).into();
+        if let Err(e) = self.cfg.save() {
+            log::warn(&format!("конфиг: {e}"));
+        }
     }
 
     /// Removes the last shape (the "undo" button, Ctrl+Z).
