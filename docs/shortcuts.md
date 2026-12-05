@@ -22,7 +22,8 @@ Mouse:
 | Drag in the overlay | Select an area; outside the panel, starts a new selection |
 | Right click while selecting | Cancel |
 | Click on the color square | Open or close the palette |
-| Click on **Arrow**, **Pen**, **Rectangle** or **Text** | Turn the tool on or off |
+| Click on **Arrow**, **Pen**, **Rectangle**, **Text**, **Steps** or **Mosaic** | Turn the tool on or off |
 | Right click on a tool | Open or close its options: arrow or line and thickness, pen thickness, outline, text size |
-| Drag inside the selection with a tool on | Draw an arrow, a line or a rectangle |
+| Drag inside the selection with a tool on | Draw an arrow, a line, a rectangle or a mosaic |
 | Click inside the selection with **Text** on | Start a text |
+| Click inside the selection with **Steps** on | Put the next number |

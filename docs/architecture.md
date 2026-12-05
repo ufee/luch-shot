@@ -23,7 +23,7 @@ main.rs ── message loop, hidden main window, tray menu, single instance
 | `app.rs` | The app state: hotkey registration and retry, the overlay window, selection, beam, panel and palette hit testing, the active tool and its shapes, undo, copy, save, cancel |
 | `beam.rs` | The beam geometry, painting the dimmed screen, the beam and the bright selection into the back buffer, `--beam-preview` |
 | `ui.rs` | GDI+ drawing: the panel, the palette, the size label, the vector panel icons |
-| `draw.rs` | Drawing tools and their shapes (arrow, pen, rectangle, text): geometry, bounds, painting |
+| `draw.rs` | Drawing tools and their shapes (arrow, pen, rectangle, text, steps, mosaic): geometry, bounds, painting; the mosaic averages blocks of the snapshot |
 | `capture.rs` | One GDI snapshot of the whole virtual screen |
 | `clipboard.rs` | Puts the image on the clipboard as `CF_DIB` and as the registered `PNG` format, with retries |
 | `storage.rs` | PNG encoding, file names, the Downloads folder |

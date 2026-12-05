@@ -30,7 +30,7 @@ Luch has no settings window yet. The tray menu turns the beam and autostart on a
 | `autostart` | Start with Windows, the same as the tray menu item |
 | `beam` | Draw the beam over the selection, the same as **Show beam** in the tray menu |
 | `version` | Format of the file, Luch keeps it; do not change it by hand |
-| `tools.tool` | The drawing tool picked last, a new capture starts with it: `arrow`, `pen`, `rect`, `text` or empty for none |
+| `tools.tool` | The drawing tool picked last, a new capture starts with it: `arrow`, `pen`, `rect`, `text`, `steps`, `mosaic` or empty for none |
 | `tools.arrow_width`, `tools.pencil_width`, `tools.rect_width` | Thickness of the arrow, the pen and the rectangle in logical pixels, 1 to 16 |
 | `tools.arrow_head` | The arrow tool draws a head; `false` makes it a plain line |
 | `tools.shape` | Outline of the rectangle tool: `rect`, `round` (rounded corners) or `ellipse` |
