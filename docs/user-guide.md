@@ -17,15 +17,20 @@ The clipboard gets the image twice: as a bitmap for older apps and as PNG for th
 
 ## Panel
 
-From left to right: arrow, pen, rectangle, text, color, undo, save, copy, close. The pen, the rectangle and the text are not active yet; they come in a later release.
+From left to right: arrow, pen, rectangle, text, color, undo, save, copy, close.
 
 ## Drawing
 
-Click **Arrow** in the panel: the button stays lit and the cursor becomes a crosshair inside the selection. Drag from where the arrow starts to where it points; the head lands under the cursor. The arrow takes the current color, and its thickness is `tools.arrow_width` in the [settings](settings.md). Draw as many as needed; a click without a drag draws nothing.
+Click a tool in the panel: the button stays lit and the cursor changes inside the selection, a crosshair for the arrow, the pen and the rectangle, an I-beam for the text. Every tool takes the current color; sizes come from `tools` in the [settings](settings.md).
 
-Arrows are cut to the selection and go into the picture on copy and save. **Undo** or **Ctrl Z** removes the last one. Click **Arrow** again to put the tool down: dragging inside the selection moves it again.
+- **Arrow**: drag from where the arrow starts to where it points; the head lands under the cursor.
+- **Pen**: drag to draw a free line.
+- **Rectangle**: drag from one corner to the opposite one. It draws an outline without a fill; `tools.shape` makes it a plain rectangle, a rounded one or an ellipse.
+- **Text**: click where the text goes and type. **Enter** starts a new line, **Backspace** erases, a color picked while typing recolors the text. **Esc**, another click or another tool ends the text; a click inside the selection starts the next one. **Ctrl Enter** copies right away.
 
-With the tool on, a press outside the selection does not start a new one, so the drawing is not lost by a stray click; the selection edges still resize it. A new selection, once the tool is off, starts a clean picture.
+Draw as many shapes as needed; a click without a drag draws nothing. Shapes are cut to the selection and go into the picture on copy and save. **Undo** or **Ctrl Z** removes the text being typed, otherwise the last shape. Click the lit tool again to put it down: dragging inside the selection moves it again.
+
+With a tool on, a press outside the selection does not start a new one, so the drawing is not lost by a stray click; the selection edges still resize it. A new selection, once the tool is off, starts a clean picture.
 
 ## Palette
 

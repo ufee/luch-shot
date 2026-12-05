@@ -28,8 +28,10 @@ Luch has no settings window yet. The tray menu turns the beam and autostart on a
 | `filename_prefix` | File names are `<prefix>_YYYY-MM-DD_HH-MM-SS.png`; if the name is taken, `-1`, `-2` and so on are added |
 | `autostart` | Start with Windows, the same as the tray menu item |
 | `beam` | Draw the beam over the selection, the same as **Show beam** in the tray menu |
-| `tools.arrow_width` | Arrow thickness in logical pixels, 1 to 16 |
-| `hotkey`, `copy_after_capture`, other `tools` keys | Reserved for upcoming releases, not used yet |
+| `tools.arrow_width`, `tools.pencil_width`, `tools.rect_width` | Thickness of the arrow, the pen and the rectangle in logical pixels, 1 to 16 |
+| `tools.shape` | Outline of the rectangle tool: `rect`, `round` (rounded corners) or `ellipse` |
+| `tools.text_size` | Text size in logical pixels, 8 to 96 |
+| `hotkey`, `copy_after_capture` | Reserved for upcoming releases, not used yet |
 
 Edit the file while Luch is not running: it reads the file at start and rewrites it when the color, the beam or autostart changes. Every write is atomic. A file that no longer parses is ignored and Luch starts with the defaults.
 

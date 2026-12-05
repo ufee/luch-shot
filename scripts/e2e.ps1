@@ -316,6 +316,74 @@ try {
 }
 Stop-Luch
 
+# --- T15: pen, rectangle and text -> clipboard -----------------------------------------
+# Pixels near the chosen color in an area of the clipboard image (text is antialiased).
+function Clipboard-ColorCount {
+    param([int]$x0, [int]$y0, [int]$x1, [int]$y1, [string]$Hex)
+    $cmd = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; " +
+        "`$i=[System.Windows.Forms.Clipboard]::GetImage(); if (-not `$i) { 'none'; exit }; " +
+        "`$b=[System.Drawing.Bitmap]`$i; `$w=[Convert]::ToInt32('$Hex',16); " +
+        "`$r=(`$w -shr 16) -band 255; `$g=(`$w -shr 8) -band 255; `$bl=`$w -band 255; `$n=0; " +
+        "for (`$y=$y0; `$y -lt $y1; `$y++) { for (`$x=$x0; `$x -lt $x1; `$x++) { " +
+        "`$c=`$b.GetPixel(`$x,`$y); if ([math]::Abs(`$c.R-`$r)+[math]::Abs(`$c.G-`$g)+[math]::Abs(`$c.B-`$bl) -lt 60) { `$n++ } } }; `$n"
+    ((& powershell.exe -NoProfile -STA -Command $cmd) | Out-String).Trim()
+}
+# Selects the area and picks the panel button `$Index` (0 arrow, 1 pen, 2 rectangle, 3 text).
+function Pick-Tool {
+    param([int]$Index)
+    Drag $sx1 $sy1 $sx2 $sy2
+    $panelX = $sx2 - $uiPanelW
+    $panelY = $sy2 + (Px 6)
+    Click ($panelX + $uiPad + $Index * ($uiBtn + $uiGap) + [int]($uiBtn / 2)) ($panelY + [int]($uiPanelH / 2))
+}
+try {
+    $cfg = Get-Content (Join-Path $env:APPDATA "Luch\config.json") -Raw | ConvertFrom-Json
+    $want = $cfg.color.TrimStart("#").ToUpper()
+
+    # pen: a horizontal stroke at y = 100
+    Start-Luch
+    Pick-Tool 1
+    Drag ($sx1 + 60) ($sy1 + 100) ($sx1 + 300) ($sy1 + 100)
+    Press 0x0D
+    Start-Sleep -Milliseconds 500
+    $px = Clipboard-Pixel 180 100
+    $results += if ($px -eq $want) { "T15 карандаш: OK — #$px" } else { "T15 карандаш: FAIL — #$px, ждали #$want" }
+    Stop-Luch
+
+    # rectangle (any outline from tools.shape): its left side crosses (60, 130)
+    Start-Luch
+    Pick-Tool 2
+    Drag ($sx1 + 60) ($sy1 + 60) ($sx1 + 300) ($sy1 + 200)
+    Shot (Join-Path $root "overlay-rect.png")
+    Press 0x0D
+    Start-Sleep -Milliseconds 500
+    $px = Clipboard-Pixel 60 130
+    $results += if ($px -eq $want) { "T15 прямоугольник: OK — #$px" } else { "T15 прямоугольник: FAIL — #$px, ждали #$want" }
+    Stop-Luch
+
+    # text: "WWW", Enter is a new line (no copy), "W", Esc ends typing, Enter copies
+    Start-Luch
+    Pick-Tool 3
+    Click ($sx1 + 100) ($sy1 + 100)
+    Press 0x57; Press 0x57; Press 0x57
+    Press 0x0D
+    Press 0x57
+    Shot (Join-Path $root "overlay-text.png")
+    Press 0x1B
+    Press 0x0D
+    Start-Sleep -Milliseconds 500
+    $line1 = Clipboard-ColorCount 95 85 200 115 $want
+    $line2 = Clipboard-ColorCount 95 115 140 145 $want
+    $results += if ([int]$line1 -gt 15 -and [int]$line2 -gt 5) {
+        "T15 текст: OK — две строки ($line1 и $line2 px цвета)"
+    } else {
+        "T15 текст: FAIL — пикселей цвета: $line1 и $line2"
+    }
+} catch {
+    $results += "T15 инструменты: FAIL — $_"
+}
+Stop-Luch
+
 # --- T13: beam off in the config (shot for a visual check) -----------------------------
 $cfgPath = Join-Path $env:APPDATA "Luch\config.json"
 $cfgText = Get-Content $cfgPath -Raw -Encoding UTF8
