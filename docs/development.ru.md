@@ -36,7 +36,7 @@ target\debug\luch.exe --beam-preview shot.png beam.png   # нарисовать 
 
 ## Ассеты
 
-`scripts/logo_final.py` рисует знак в `brand/` и значки трея в `assets/luch-*.png`. Ему нужен Python 3 с Pillow, запускается из любой папки. Иконки панели — код (`draw_icon` в `ui.rs`); `luch.exe --preview` показывает их в 100%, 150% и 200%.
+`scripts/logo_final.py` рисует знак в `brand/` и значки трея в `assets/luch-*.png`; `build.rs` вшивает `brand/luch.ico` в `luch.exe` как его значок. Ему нужен Python 3 с Pillow, запускается из любой папки. Иконки панели — код (`draw_icon` в `ui.rs`); `luch.exe --preview` показывает их в 100%, 150% и 200%.
 
 ## Соглашения
 
