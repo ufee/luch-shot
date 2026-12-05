@@ -18,7 +18,7 @@
 
 <p align="center"><b>English</b> · <a href="README.ru.md">Русский</a></p>
 
-![Luch: a selected chart under the beam, with an arrow and a frame drawn on it](docs/screenshot.png)
+![Luch: a selected chart under the beam, with an arrow, a frame, numbered steps and a mosaic drawn on it](docs/screenshot.png)
 
 A tiny screenshot tool for Windows: **PrtScn**, select an area, **Enter** copies it, **Ctrl S** saves a PNG to Downloads.
 
