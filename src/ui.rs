@@ -8,9 +8,11 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Graphics::Gdi::{HDC, HRGN};
 use windows::Win32::Graphics::GdiPlus::{
-    CombineModeIntersect, GdipCreateMatrix2, GdipDeleteMatrix, GdipDrawImageRect,
-    GdipGetPathWorldBounds, GdipRestoreGraphics, GdipSaveGraphics, GdipSetClipRect,
-    GdipTransformPath, InterpolationModeNearestNeighbor, Matrix, PixelOffsetModeHalf,
+    CombineModeIntersect, GdipCreateImageAttributes, GdipCreateMatrix2, GdipDeleteMatrix,
+    GdipDisposeImageAttributes, GdipDrawImageRect, GdipDrawImageRectRect, GdipGetPathWorldBounds,
+    GdipRestoreGraphics, GdipSaveGraphics, GdipSetClipRect, GdipSetImageAttributesWrapMode,
+    GdipTransformPath, GpImageAttributes, InterpolationModeNearestNeighbor, LineJoinMiter, Matrix,
+    PixelOffsetModeHalf, WrapModeTileFlipXY,
 };
 use windows::Win32::Graphics::GdiPlus::{
     CombineModeReplace, CompositingModeSourceOver, FillModeAlternate, FillModeWinding,
@@ -485,6 +487,20 @@ impl Canvas {
         }
     }
 
+    /// Icon stroke with square corners: round caps, mitered joins.
+    fn stroke_sharp(&self, path: *mut GpPath, argb: u32, width: f32) {
+        unsafe {
+            let mut pen: *mut GpPen = null_mut();
+            if GdipCreatePen1(argb, width, UnitPixel, &mut pen).0 == 0 {
+                let _ = GdipSetPenStartCap(pen, LineCapRound);
+                let _ = GdipSetPenEndCap(pen, LineCapRound);
+                let _ = GdipSetPenLineJoin(pen, LineJoinMiter);
+                let _ = GdipDrawPath(self.g, pen, path);
+                let _ = GdipDeletePen(pen);
+            }
+        }
+    }
+
     fn stroke_path(&self, path: *mut GpPath, argb: u32, width: f32) {
         unsafe {
             let mut pen: *mut GpPen = null_mut();
@@ -575,18 +591,17 @@ impl Canvas {
         }
     }
 
-    /// A grid of `cols` × `rows` solid cells, each `block` px square, from `(x, y)`, cut
-    /// to the box `clip` (x, y, w, h): the mosaic, its blocks crisp at any size.
-    #[allow(clippy::too_many_arguments)]
+    /// A grid of `cols` × `rows` cells, each `block` px square, from `(x, y)`, cut to the
+    /// box `clip` (x, y, w, h): the mosaic, its blocks crisp at any size, or blended
+    /// into a blur when `smooth`.
     pub fn draw_cells(
         &self,
         cells: &[u32],
-        cols: i32,
-        rows: i32,
-        x: f32,
-        y: f32,
+        (cols, rows): (i32, i32),
+        (x, y): (f32, f32),
         block: f32,
         clip: (f32, f32, f32, f32),
+        smooth: bool,
     ) {
         if cols <= 0 || rows <= 0 || cells.len() != (cols * rows) as usize {
             return;
@@ -602,10 +617,38 @@ impl Canvas {
             let mut state = 0u32;
             let _ = GdipSaveGraphics(self.g, &mut state);
             let _ = GdipSetClipRect(self.g, clip.0, clip.1, clip.2, clip.3, CombineModeIntersect);
-            let _ = GdipSetInterpolationMode(self.g, InterpolationModeNearestNeighbor);
             let _ = GdipSetPixelOffsetMode(self.g, PixelOffsetModeHalf);
             let (w, h) = (cols as f32 * block, rows as f32 * block);
-            let _ = GdipDrawImageRect(self.g, bmp as *mut _, x, y, w, h);
+            if smooth {
+                let _ = GdipSetInterpolationMode(self.g, InterpolationModeHighQualityBicubic);
+                // the edge cells repeat past the grid: without it the blend fades to
+                // transparent there and lets the original show through
+                let mut attrs: *mut GpImageAttributes = null_mut();
+                if GdipCreateImageAttributes(&mut attrs).0 == 0 {
+                    let _ = GdipSetImageAttributesWrapMode(attrs, WrapModeTileFlipXY, 0, false);
+                    let (cw, ch) = (cols as f32, rows as f32);
+                    let _ = GdipDrawImageRectRect(
+                        self.g,
+                        bmp as *mut _,
+                        x,
+                        y,
+                        w,
+                        h,
+                        0.0,
+                        0.0,
+                        cw,
+                        ch,
+                        UnitPixel,
+                        attrs,
+                        0,
+                        null_mut(),
+                    );
+                    let _ = GdipDisposeImageAttributes(attrs);
+                }
+            } else {
+                let _ = GdipSetInterpolationMode(self.g, InterpolationModeNearestNeighbor);
+                let _ = GdipDrawImageRect(self.g, bmp as *mut _, x, y, w, h);
+            }
             let _ = GdipRestoreGraphics(self.g, state);
             let _ = GdipDisposeImage(bmp as *mut _);
         }
@@ -877,11 +920,11 @@ impl Drop for IconPath {
 
 /// What the panel's tool buttons show: the variant each tool draws now, by button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PanelLook(pub [Variant; 4]);
+pub struct PanelLook(pub [Variant; Tool::ALL.len()]);
 
 impl PanelLook {
     pub fn new(tools: &crate::config::Tools) -> PanelLook {
-        PanelLook([Tool::Arrow, Tool::Pen, Tool::Rect, Tool::Text].map(|t| {
+        PanelLook(Tool::ALL.map(|t| {
             let variants = t.variants();
             variants[t.variant_index(tools).min(variants.len() - 1)]
         }))
@@ -933,34 +976,67 @@ fn add_outline(p: &mut IconPath, kind: Outline) {
     }
 }
 
-/// An arrow, or a plain line without the head, on the icon grid.
-fn add_arrow(p: &mut IconPath, head: bool) {
-    p.m(3.0, 13.0).l(13.0, 3.0);
-    if head {
-        p.m(8.0, 3.0).l(13.0, 3.0).l(13.0, 8.0);
+/// An arrow, or a plain line without the head, on the icon grid. The head is a filled
+/// triangle like the drawn arrow's, a bit longer for a bolder `stroke` (grid units); its
+/// path must be unsnapped for the shaft to meet the head.
+fn add_arrow(g: &Canvas, p: &mut IconPath, head: bool, stroke: f32) {
+    let (from, tip) = ((3.0, 13.0), (13.0, 3.0));
+    if !head {
+        p.m(from.0, from.1).l(tip.0, tip.1);
+        return;
     }
+    let u = std::f32::consts::FRAC_1_SQRT_2;
+    let len = 5.5 + stroke * 0.5;
+    let half = len * 0.55;
+    // along the shaft (u, -u), across it (u, u)
+    let base = (tip.0 - u * len, tip.1 + u * len);
+    let n = (u * half, u * half);
+    // the shaft goes into the head, so no seam shows between them
+    let end = (base.0 + u * len * 0.3, base.1 - u * len * 0.3);
+    p.m(from.0, from.1).l(end.0, end.1);
+    let corners = [
+        tip,
+        (base.0 + n.0, base.1 + n.1),
+        (base.0 - n.0, base.1 - n.1),
+    ];
+    g.fill_polygon(&corners.map(|(gx, gy)| p.pt(gx, gy)), ICON_COLOR, p.scale);
 }
 
 /// Draws the icon of panel button `button` into a 16-logical-px box at (x, y); the tool
 /// buttons show the variant in `look`.
 fn draw_icon(g: &Canvas, button: usize, look: PanelLook, x: i32, y: i32, m: Metrics) {
-    let variant = look.0.get(button).copied();
-    // a thick arrow gets a bolder icon
+    match look.0.get(button) {
+        Some(&variant) => draw_tool_icon(g, variant, x, y, m, true),
+        None => draw_action_icon(g, button, x, y, m),
+    }
+}
+
+/// Draws a tool's icon in the look of `variant` into a 16-logical-px box at (x, y): on
+/// its `panel` button, or as an option in its popover, where widths show as a thin,
+/// medium or thick stroke.
+fn draw_tool_icon(g: &Canvas, variant: Variant, x: i32, y: i32, m: Metrics, panel: bool) {
     let stroke = match variant {
-        Some(Variant::Arrow { width, .. }) => 1.0 + width_stroke(width),
+        // a thick arrow gets a bolder panel icon
+        Variant::Arrow { width, .. } if panel => 1.0 + width_stroke(width),
+        Variant::Arrow { width, .. } | Variant::Pen(width) if !panel => width_stroke(width),
         _ => 2.0,
     };
-    let width = (stroke * m.scale).round();
+    let width = (stroke * m.scale).round().max(1.0);
     let Some(p) = IconPath::new(x as f32, y as f32, m.scale, width) else {
         return;
     };
-    // the pen is all diagonals: snapped points would skew its body and tip
-    let mut p = if button == 1 { p.unsnapped() } else { p };
-    match (button, variant) {
-        (0, Some(Variant::Arrow { head, .. })) => add_arrow(&mut p, head),
+    // diagonals: snapped points would skew the pen's body and the arrow's head
+    let mut p = match variant {
+        Variant::Arrow { head: true, .. } => p.unsnapped(),
+        Variant::Pen(_) if panel => p.unsnapped(),
+        _ => p,
+    };
+    let mut sharp = false;
+    match variant {
+        Variant::Arrow { head, .. } => add_arrow(g, &mut p, head, stroke),
         // pen: a body 3 units wide, the tip on its axis, a ferrule below the top, and
         // the line it draws, as thick as the width step
-        (1, Some(Variant::Pen(line))) => {
+        Variant::Pen(line) if panel => {
             p.m(2.0, 14.0)
                 .l(6.0, 13.0)
                 .l(14.0, 5.0)
@@ -974,29 +1050,68 @@ fn draw_icon(g: &Canvas, button: usize, look: PanelLook, x: i32, y: i32, m: Metr
                 g.stroke_icon(l.path, ICON_COLOR, line_w);
             }
         }
-        (2, Some(Variant::Rect(kind))) => add_outline(&mut p, kind),
-        (3, Some(Variant::Text(size))) => add_text(&mut p, size, TEXT_STEPS_PANEL),
-        // steps: a "1" in a circle, its stem on the circle's axis
-        (4, _) => {
-            p.m(14.0, 8.0).arc(2.0, 2.0, 14.0, 14.0, 0.0, 360.0);
+        Variant::Pen(_) => add_arrow(g, &mut p, false, stroke),
+        Variant::Rect(kind) => {
+            // the plain rectangle keeps sharp corners, as it is drawn
+            sharp = kind == Outline::Rect;
+            add_outline(&mut p, kind);
+        }
+        Variant::Text(size) => {
+            let steps = if panel {
+                TEXT_STEPS_PANEL
+            } else {
+                TEXT_STEPS_POPOVER
+            };
+            add_text(&mut p, size, steps);
+        }
+        // steps: a "1" in a circle or a square, its stem on the axis
+        Variant::Step { square } => {
+            if square {
+                p.round_rect(2.0, 2.0, 14.0, 14.0, 3.0);
+            } else {
+                p.m(14.0, 8.0).arc(2.0, 2.0, 14.0, 14.0, 0.0, 360.0);
+            }
             p.m(6.0, 6.5).l(8.0, 5.0).l(8.0, 11.0);
         }
-        // mosaic: a square with two opposite cells filled
-        (5, _) => {
+        // mosaic: a square with two opposite cells filled; the blur, a soft dot in it
+        Variant::Mosaic { blur } => {
             p.round_rect(2.0, 2.0, 14.0, 14.0, 2.0);
             let (ox, oy, s) = (x as f32, y as f32, m.scale);
-            g.fill_rect(ox + 2.0 * s, oy + 2.0 * s, 6.0 * s, 6.0 * s, ICON_COLOR);
-            g.fill_rect(ox + 8.0 * s, oy + 8.0 * s, 6.0 * s, 6.0 * s, ICON_COLOR);
+            if blur {
+                for (r, alpha) in [(4.5f32, 0x38u32), (3.5, 0x70), (2.5, 0xFF)] {
+                    let (at, d) = ((8.0 - r) * s, 2.0 * r * s);
+                    let argb = alpha << 24 | (ICON_COLOR & 0xFF_FFFF);
+                    g.fill_ellipse(ox + at, oy + at, d, d, argb);
+                }
+            } else {
+                g.fill_rect(ox + 2.0 * s, oy + 2.0 * s, 6.0 * s, 6.0 * s, ICON_COLOR);
+                g.fill_rect(ox + 8.0 * s, oy + 8.0 * s, 6.0 * s, 6.0 * s, ICON_COLOR);
+            }
         }
+    }
+    if sharp {
+        g.stroke_sharp(p.path, ICON_COLOR, width);
+    } else {
+        g.stroke_icon(p.path, ICON_COLOR, width);
+    }
+}
+
+/// Draws the icon of an action button (undo, save, copy, close).
+fn draw_action_icon(g: &Canvas, button: usize, x: i32, y: i32, m: Metrics) {
+    let width = (2.0 * m.scale).round();
+    let Some(mut p) = IconPath::new(x as f32, y as f32, m.scale, width) else {
+        return;
+    };
+    match button {
         // undo
-        (BTN_UNDO, _) => {
+        BTN_UNDO => {
             p.m(5.0, 8.0).l(2.0, 5.0).l(5.0, 2.0);
             p.m(2.0, 5.0)
                 .arc(5.0, 5.0, 14.0, 14.0, 270.0, 180.0)
                 .l(6.0, 14.0);
         }
         // save
-        (BTN_SAVE, _) => {
+        BTN_SAVE => {
             p.m(8.0, 2.0).l(8.0, 10.0);
             p.m(5.0, 7.0).l(8.0, 10.0).l(11.0, 7.0);
             p.m(4.0, 12.0)
@@ -1005,39 +1120,18 @@ fn draw_icon(g: &Canvas, button: usize, look: PanelLook, x: i32, y: i32, m: Metr
                 .l(12.0, 12.0);
         }
         // copy
-        (BTN_COPY, _) => {
+        BTN_COPY => {
             p.round_rect(7.0, 7.0, 14.0, 14.0, 1.5);
             p.m(2.0, 11.0)
                 .arc(2.0, 2.0, 5.0, 5.0, 180.0, 90.0)
                 .l(11.0, 2.0);
         }
         // close
-        (BTN_CLOSE, _) => {
+        BTN_CLOSE => {
             p.m(3.0, 3.0).l(13.0, 13.0);
             p.m(13.0, 3.0).l(3.0, 13.0);
         }
         _ => return,
-    }
-    g.stroke_icon(p.path, ICON_COLOR, width);
-}
-
-/// Draws the icon of a tool variant into a 16-logical-px box at (x, y), on the grid of
-/// the panel icons: widths as a thin, medium or thick stroke, outlines and text sizes
-/// as their shape.
-fn draw_variant_icon(g: &Canvas, variant: Variant, x: i32, y: i32, m: Metrics) {
-    let stroke = match variant {
-        Variant::Arrow { width, .. } | Variant::Pen(width) => width_stroke(width),
-        Variant::Rect(_) | Variant::Text(_) => 2.0,
-    };
-    let width = (stroke * m.scale).round().max(1.0);
-    let Some(mut p) = IconPath::new(x as f32, y as f32, m.scale, width) else {
-        return;
-    };
-    match variant {
-        Variant::Arrow { head, .. } => add_arrow(&mut p, head),
-        Variant::Pen(_) => add_arrow(&mut p, false),
-        Variant::Rect(kind) => add_outline(&mut p, kind),
-        Variant::Text(size) => add_text(&mut p, size, TEXT_STEPS_POPOVER),
     }
     g.stroke_icon(p.path, ICON_COLOR, width);
 }
@@ -1065,7 +1159,7 @@ pub fn render_options(
             g.fill_round(x, y, bw as f32, bh as f32, m.btn_radius(), HOVER);
         }
         let inset = (m.btn() - m.icon()) / 2;
-        draw_variant_icon(&g, variant, x as i32 + inset, y as i32 + inset, m);
+        draw_tool_icon(&g, variant, x as i32 + inset, y as i32 + inset, m, false);
     }
     art
 }
@@ -1342,7 +1436,9 @@ pub fn preview(path: &std::path::Path) -> bool {
         },
         Variant::Pen(4),
         Variant::Rect(Outline::Ellipse),
-        Variant::Text(24),
+        Variant::Step { square: true },
+        Variant::Mosaic { blur: true },
+        Variant::Text(16),
     ]);
     let large = PanelLook([
         Variant::Arrow {
@@ -1351,6 +1447,8 @@ pub fn preview(path: &std::path::Path) -> bool {
         },
         Variant::Pen(8),
         Variant::Rect(Outline::Round),
+        Variant::Step { square: false },
+        Variant::Mosaic { blur: false },
         Variant::Text(36),
     ]);
     let m = Metrics::new(96);
@@ -1359,7 +1457,7 @@ pub fn preview(path: &std::path::Path) -> bool {
     let label = render_label("660 × 372", m);
 
     let w = 1100i32;
-    let h = 840i32;
+    let h = 900i32;
     let mut out = vec![0u8; (w * h * 4) as usize];
     for px in out.chunks_mut(4) {
         px[0] = 0x2A;
@@ -1417,7 +1515,7 @@ pub fn preview(path: &std::path::Path) -> bool {
     );
 
     // the options of every tool, a hovered one too; the arrow's at 150%
-    let tools = [Tool::Arrow, Tool::Pen, Tool::Rect, Tool::Text];
+    let tools = Tool::ALL;
     for (row, tool) in tools.into_iter().enumerate() {
         let art = render_options(tool.variants(), row % 3, Some(2 - row % 3), m);
         blit(&art, 820, 40 + row as i32 * 52);
@@ -1426,7 +1524,7 @@ pub fn preview(path: &std::path::Path) -> bool {
     blit(
         &render_options(variants, 3, None, Metrics::new(144)),
         820,
-        248,
+        352,
     );
 
     // every arrow variant, at 100% and 150%
@@ -1450,7 +1548,7 @@ pub fn preview(path: &std::path::Path) -> bool {
             }
         }
     }
-    blit(&styles, 40, 620);
+    blit(&styles, 40, 680);
 
     // arrows: directions, a short one, a HiDPI one
     let arrows = Art::new(500, 200);
@@ -1469,7 +1567,7 @@ pub fn preview(path: &std::path::Path) -> bool {
             crate::draw::Shape::arrow(from, to, color, width, true).paint(&g, 0.0, 0.0);
         }
     }
-    blit(&arrows, 40, 400);
+    blit(&arrows, 40, 460);
 
     // pen, the three outlines, text with the caret
     let shapes = Art::new(420, 200);
@@ -1507,7 +1605,7 @@ pub fn preview(path: &std::path::Path) -> bool {
             g.fill_rect(x.round(), y.round(), w, h.round(), color_argb("#FFE000"));
         }
     }
-    blit(&shapes, 560, 400);
+    blit(&shapes, 560, 460);
 
     // steps on every kind of color, at 100% and 150%; a mosaic over a text
     let marks = Art::new(540, 200);
@@ -1519,7 +1617,7 @@ pub fn preview(path: &std::path::Path) -> bool {
                 let d = Metrics::new(dpi).f(STEP_DIAMETER);
                 let at = (30.0 + i as f32 * 48.0, 30.0 + j as f32 * 50.0);
                 let n = [1, 2, 3, 12, 7][i];
-                Shape::step(at, n, color_argb(color), d).paint(&g, 0.0, 0.0);
+                Shape::step(at, n, color_argb(color), d, j == 1).paint(&g, 0.0, 0.0);
             }
         }
         g.fill_rect(260.0, 10.0, 270.0, 180.0, color_argb("#F4F5F7"));
@@ -1534,18 +1632,19 @@ pub fn preview(path: &std::path::Path) -> bool {
     }
     let base = marks.buf.clone();
     if let Some(g) = marks.graphics() {
-        use crate::draw::{MOSAIC_BLOCK, Shape};
+        use crate::draw::{MOSAIC_BLOCK, MOSAIC_MIN, Shape};
         let mut dirty = Vec::new();
         for (k, dpi) in [96u32, 144].into_iter().enumerate() {
             let y = 72.0 + k as f32 * 52.0;
             let block = Metrics::new(dpi).px(MOSAIC_BLOCK);
-            let mut mosaic = Shape::mosaic((370.0, y), block);
+            let mut mosaic =
+                Shape::mosaic((370.0, y), block, Metrics::new(dpi).f(MOSAIC_MIN), k == 1);
             mosaic.drag_to((500.0, y + 36.0), &mut dirty);
             mosaic.sample(&base, marks.w, marks.h);
             mosaic.paint(&g, 0.0, 0.0);
         }
     }
-    blit(&marks, 440, 620);
+    blit(&marks, 440, 680);
 
     let img = image::RgbaImage::from_raw(w as u32, h as u32, out).unwrap();
     image::save_buffer(

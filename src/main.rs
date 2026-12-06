@@ -51,12 +51,14 @@ const WM_APP_TOGGLE_AUTOSTART: u32 = WM_APP + 6;
 const WM_APP_EXIT: u32 = WM_APP + 7;
 const WM_APP_MENU: u32 = WM_APP + 8;
 const WM_APP_TOGGLE_BEAM: u32 = WM_APP + 9;
+const WM_APP_TOGGLE_NOTIFY_COPY: u32 = WM_APP + 10;
 
 const MENU_CAPTURE: usize = 1001;
 const MENU_FOLDER: usize = 1002;
 const MENU_AUTOSTART: usize = 1003;
 const MENU_EXIT: usize = 1004;
 const MENU_BEAM: usize = 1005;
+const MENU_NOTIFY_COPY: usize = 1006;
 
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
 static SINGLE_INSTANCE: AtomicIsize = AtomicIsize::new(0);
@@ -267,6 +269,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             app::with_app(|a| a.toggle_beam());
             LRESULT(0)
         }
+        WM_APP_TOGGLE_NOTIFY_COPY => {
+            app::with_app(|a| a.toggle_notify_copy());
+            LRESULT(0)
+        }
         WM_APP_MENU => {
             show_menu(hwnd);
             LRESULT(0)
@@ -297,6 +303,14 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     // WM_LBUTTONDBLCLK
                     let _ = PostMessageW(Some(hwnd), WM_APP_CAPTURE, WPARAM(0), LPARAM(0));
                 }
+                0x0405 => {
+                    // NIN_BALLOONUSERCLICK
+                    app::with_app(|a| a.on_balloon_click());
+                }
+                0x0403 | 0x0404 => {
+                    // NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT
+                    app::with_app(|a| a.on_balloon_gone());
+                }
                 _ => {}
             }
             LRESULT(0)
@@ -320,6 +334,12 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
+        WM_TIMER => {
+            if wp.0 == app::TIMER_TIP {
+                app::with_app(|a| a.on_tip_timer());
+            }
+            LRESULT(0)
+        }
         WM_MOUSEMOVE => {
             let (x, y) = point_from(lp);
             app::with_app(|a| a.on_mouse_move(x, y));
@@ -405,8 +425,9 @@ fn update_cursor(hwnd: HWND) {
 }
 
 fn show_menu(hwnd: HWND) {
-    let (autostart, beam) =
-        app::with_app(|a| (a.cfg.autostart, a.cfg.beam)).unwrap_or((false, true));
+    let (autostart, beam, notify_copy) =
+        app::with_app(|a| (a.cfg.autostart, a.cfg.beam, a.cfg.notify_copy))
+            .unwrap_or((false, true, false));
     let check = |on: bool| -> MENU_ITEM_FLAGS {
         if on {
             MF_STRING | MF_CHECKED
@@ -419,6 +440,12 @@ fn show_menu(hwnd: HWND) {
         let _ = AppendMenuW(menu, MF_STRING, MENU_CAPTURE, w!("Захват области"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_FOLDER, w!("Папка сохранений"));
         let _ = AppendMenuW(menu, check(beam), MENU_BEAM, w!("Показывать луч"));
+        let _ = AppendMenuW(
+            menu,
+            check(notify_copy),
+            MENU_NOTIFY_COPY,
+            w!("Уведомлять при копировании"),
+        );
         let _ = AppendMenuW(
             menu,
             check(autostart),
@@ -456,6 +483,9 @@ fn show_menu(hwnd: HWND) {
             }
             MENU_BEAM => {
                 let _ = PostMessageW(Some(hwnd), WM_APP_TOGGLE_BEAM, WPARAM(0), LPARAM(0));
+            }
+            MENU_NOTIFY_COPY => {
+                let _ = PostMessageW(Some(hwnd), WM_APP_TOGGLE_NOTIFY_COPY, WPARAM(0), LPARAM(0));
             }
             MENU_EXIT => {
                 let _ = PostMessageW(Some(hwnd), WM_APP_EXIT, WPARAM(0), LPARAM(0));

@@ -329,7 +329,7 @@ function Clipboard-ColorCount {
     ((& powershell.exe -NoProfile -STA -Command $cmd) | Out-String).Trim()
 }
 # The center of the panel button `$Index` under the selection (0 arrow, 1 pen, 2 rectangle,
-# 3 text, 4 steps, 5 mosaic).
+# 3 steps, 4 mosaic, 5 text).
 function Button-Center {
     param([int]$Index)
     $panelX = $sx2 - $uiPanelW
@@ -370,7 +370,7 @@ try {
 
     # text: "WWW", Enter is a new line (no copy), "W", Esc ends typing, Enter copies
     Start-Luch
-    Pick-Tool 3
+    Pick-Tool 5
     Click ($sx1 + 100) ($sy1 + 100)
     Press 0x57; Press 0x57; Press 0x57
     Press 0x0D
@@ -470,16 +470,17 @@ Stop-Luch
 
 # --- T17: steps and mosaic -> clipboard ----------------------------------------------
 # Two clicks put circles 1 and 2 in the chosen color; a right click on the steps button
-# opens nothing and keeps the capture. A mosaic over a typed "WWW" covers it with blocks
-# of the screen under it: the text color is gone.
+# opens its options and keeps the capture, Esc closes them. A mosaic over a typed "WWW"
+# covers it with blocks of the screen under it: the text color is gone.
 try {
     $want = ($cfgText | ConvertFrom-Json).color.TrimStart("#").ToUpper()
     Start-Luch
-    Pick-Tool 4
-    $c = Button-Center 4
+    Pick-Tool 3
+    $c = Button-Center 3
     $before = (Get-Content $log | Measure-Object).Count
     RightClick $c[0] $c[1]
     $cancelled = Wait-Log -Pattern "захват отменён" -FromIndex $before -TimeoutMs 800
+    Press 0x1B
     Click ($sx1 + 100) ($sy1 + 100)
     Click ($sx1 + 200) ($sy1 + 100)
     Shot (Join-Path $root "overlay-steps.png")
@@ -498,11 +499,11 @@ try {
     Stop-Luch
 
     Start-Luch
-    Pick-Tool 3
+    Pick-Tool 5
     Click ($sx1 + 100) ($sy1 + 100)
     Press 0x57; Press 0x57; Press 0x57
     Press 0x1B
-    $c = Button-Center 5
+    $c = Button-Center 4
     Click $c[0] $c[1]
     Drag ($sx1 + 80) ($sy1 + 70) ($sx1 + 260) ($sy1 + 130)
     Shot (Join-Path $root "overlay-mosaic.png")
@@ -516,6 +517,32 @@ try {
     }
 } catch {
     $results += "T17 шаги и мозаика: FAIL — $_"
+}
+Stop-Luch
+
+# --- T18: the text being typed is dragged -> clipboard ---------------------------------
+# "WWW" typed at y = 100 and dragged 100 px down: its color leaves the old place and
+# shows at the new one.
+try {
+    $want = ($cfgText | ConvertFrom-Json).color.TrimStart("#").ToUpper()
+    Start-Luch
+    Pick-Tool 5
+    Click ($sx1 + 100) ($sy1 + 100)
+    Press 0x57; Press 0x57; Press 0x57
+    Drag ($sx1 + 110) ($sy1 + 100) ($sx1 + 110) ($sy1 + 200)
+    Shot (Join-Path $root "overlay-text-moved.png")
+    Press 0x1B
+    Press 0x0D
+    Start-Sleep -Milliseconds 500
+    $old = Clipboard-ColorCount 95 85 200 115 $want
+    $new = Clipboard-ColorCount 95 185 200 215 $want
+    $results += if ([int]$old -lt 5 -and [int]$new -gt 20) {
+        "T18 перенос текста: OK — $new px цвета на новом месте"
+    } else {
+        "T18 перенос текста: FAIL — на старом месте $old px, на новом $new px"
+    }
+} catch {
+    $results += "T18 перенос текста: FAIL — $_"
 }
 Stop-Luch
 [System.IO.File]::WriteAllText($cfgPath, $cfgText)
