@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/ufee/luch-shot/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ufee/luch-shot?style=flat-square&label=release&color=E11D1D"></a>
   <img alt="Windows 10 and 11, x64" src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-30343F?style=flat-square">
-  <img alt="One exe of about 0.6 MB" src="https://img.shields.io/badge/exe-0.6%20MB-30343F?style=flat-square">
+  <img alt="One exe of about 0.7 MB" src="https://img.shields.io/badge/exe-0.7%20MB-30343F?style=flat-square">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-30343F?style=flat-square"></a>
 </p>
 
@@ -28,7 +28,7 @@ The selection looks lit by a beam: a narrow cone of light comes from the nearest
 
 ## Why Luch
 
-- **Light.** One exe of about 0.6 MB: no installer, services, runtime or DLLs. Idle, it holds about 2 MB of its own memory and uses no CPU.
+- **Light.** One exe of about 0.7 MB: no installer, services, runtime or DLLs. Idle, it holds about 2 MB of its own memory and uses no CPU.
 - **Instant.** The screen is captured in one frame the moment you press the key, before the overlay shows: the shot holds exactly what was on screen. The overlay redraws only what changed; the beam takes about 4 ms a frame.
 - **No telemetry.** There is no network code at all: no analytics, accounts, cloud or background updates. Screenshots stay where you saved or pasted them.
 - **Safe.** No admin rights: Luch writes only to your user profile. Open source, written in Rust; GitHub Actions builds releases from a tag, with checksums in `SHA256SUMS.txt`.
@@ -57,7 +57,7 @@ Until the builds are code-signed, SmartScreen may warn about an unknown publishe
 ## Stack
 
 - Rust, plain Win32 through the [`windows`](https://crates.io/crates/windows) crate: GDI for the capture, GDI+ for the panel
-- No WebView, no framework, no network: the release exe is about 0.6 MB
+- No WebView, no framework, no network: the release exe is about 0.7 MB
 
 ## Development
 
