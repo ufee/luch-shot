@@ -18,6 +18,10 @@ pub struct Tools {
     pub arrow_head: bool,
     pub rect_width: u8,
     pub text_size: u8,
+    /// The steps' badge: `circle` or `square`.
+    pub step_shape: String,
+    /// How the mosaic hides an area: `pixel` blocks or a `blur`.
+    pub mosaic: String,
 }
 
 impl Default for Tools {
@@ -29,13 +33,15 @@ impl Default for Tools {
             arrow_width: 3,
             arrow_head: true,
             rect_width: 3,
-            text_size: 16,
+            text_size: 24,
+            step_shape: "circle".into(),
+            mosaic: "pixel".into(),
         }
     }
 }
 
 /// The config format written by this build; see `Config::migrate`.
-const CONFIG_VERSION: u32 = 1;
+const CONFIG_VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
@@ -51,6 +57,8 @@ pub struct Config {
     pub copy_after_capture: bool,
     /// Draw the beam over the selection.
     pub beam: bool,
+    /// A tray notification after a copy to the clipboard.
+    pub notify_copy: bool,
     pub tools: Tools,
 }
 
@@ -65,6 +73,7 @@ impl Default for Config {
             hotkey: "PrintScreen".into(),
             copy_after_capture: false,
             beam: true,
+            notify_copy: false,
             tools: Tools::default(),
         }
     }
@@ -119,6 +128,10 @@ impl Config {
                     *width = new;
                 }
             }
+        }
+        if self.version < 2 && self.tools.text_size == 16 {
+            // v26.12.3 made the medium text size the default: the old default moves to it
+            self.tools.text_size = Tools::default().text_size;
         }
         self.version = CONFIG_VERSION;
     }
@@ -209,9 +222,20 @@ mod tests {
         let cfg = Config::parse(old).unwrap();
         assert_eq!((cfg.tools.arrow_width, cfg.tools.rect_width), (5, 1));
         // a current file keeps a width of 2 the user picked after the migration
-        let current = r#"{ "version": 1, "tools": { "arrow_width": 2, "rect_width": 2 } }"#;
+        let current = r#"{ "version": 2, "tools": { "arrow_width": 2, "rect_width": 2 } }"#;
         let cfg = Config::parse(current).unwrap();
         assert_eq!((cfg.tools.arrow_width, cfg.tools.rect_width), (2, 2));
+    }
+
+    #[test]
+    fn old_default_text_size_moves_to_the_medium_one_once() {
+        let old = r#"{ "version": 1, "tools": { "text_size": 16 } }"#;
+        assert_eq!(Config::parse(old).unwrap().tools.text_size, 24);
+        let by_hand = r#"{ "version": 1, "tools": { "text_size": 36 } }"#;
+        assert_eq!(Config::parse(by_hand).unwrap().tools.text_size, 36);
+        // the small size picked after the migration stays
+        let current = r#"{ "version": 2, "tools": { "text_size": 16 } }"#;
+        assert_eq!(Config::parse(current).unwrap().tools.text_size, 16);
     }
 
     #[test]

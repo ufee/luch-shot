@@ -41,28 +41,36 @@ const RECT_VARIANTS: [Variant; 3] = [
     Variant::Rect(Outline::Ellipse),
 ];
 const TEXT_VARIANTS: [Variant; 3] = [Variant::Text(16), Variant::Text(24), Variant::Text(36)];
+const STEP_VARIANTS: [Variant; 2] = [
+    Variant::Step { square: false },
+    Variant::Step { square: true },
+];
+const MOSAIC_VARIANTS: [Variant; 2] = [
+    Variant::Mosaic { blur: false },
+    Variant::Mosaic { blur: true },
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Arrow,
     Pen,
     Rect,
-    Text,
-    /// Numbered circles, 1, 2, 3... in the order of the clicks.
+    /// Numbered badges, 1, 2, 3... in the order of the clicks.
     Steps,
-    /// Hides an area under coarse blocks of its average colors.
+    /// Hides an area under coarse blocks of its average colors, or under a blur.
     Mosaic,
+    Text,
 }
 
 impl Tool {
-    /// Every tool, in the order of its panel button.
+    /// Every tool, in the order of its panel button: text sits next to the color.
     pub const ALL: [Tool; 6] = [
         Tool::Arrow,
         Tool::Pen,
         Tool::Rect,
-        Tool::Text,
         Tool::Steps,
         Tool::Mosaic,
+        Tool::Text,
     ];
 
     /// The panel button of the tool.
@@ -71,9 +79,21 @@ impl Tool {
             Tool::Arrow => 0,
             Tool::Pen => 1,
             Tool::Rect => 2,
-            Tool::Text => 3,
-            Tool::Steps => 4,
-            Tool::Mosaic => 5,
+            Tool::Steps => 3,
+            Tool::Mosaic => 4,
+            Tool::Text => 5,
+        }
+    }
+
+    /// The tool's name in its panel tooltip.
+    pub fn label(self) -> &'static str {
+        match self {
+            Tool::Arrow => "Стрелка",
+            Tool::Pen => "Карандаш",
+            Tool::Rect => "Рамка",
+            Tool::Steps => "Нумерация",
+            Tool::Mosaic => "Пикселизация",
+            Tool::Text => "Текст",
         }
     }
 
@@ -109,7 +129,8 @@ impl Tool {
             Tool::Pen => &PEN_VARIANTS,
             Tool::Rect => &RECT_VARIANTS,
             Tool::Text => &TEXT_VARIANTS,
-            Tool::Steps | Tool::Mosaic => &[],
+            Tool::Steps => &STEP_VARIANTS,
+            Tool::Mosaic => &MOSAIC_VARIANTS,
         }
     }
 
@@ -124,6 +145,8 @@ impl Tool {
             Variant::Pen(width) => off(width, tools.pencil_width),
             Variant::Rect(kind) => u32::from(kind != Outline::from_config(&tools.shape)),
             Variant::Text(size) => off(size, tools.text_size),
+            Variant::Step { square } => u32::from(square != square_steps(tools)),
+            Variant::Mosaic { blur } => u32::from(blur != blur_mosaic(tools)),
         };
         let variants = self.variants();
         (0..variants.len())
@@ -143,6 +166,10 @@ pub enum Variant {
     Rect(Outline),
     /// The text size.
     Text(u8),
+    /// The steps' badge: a circle or a square.
+    Step { square: bool },
+    /// The mosaic's look: blocks or a blur.
+    Mosaic { blur: bool },
 }
 
 impl Variant {
@@ -156,8 +183,47 @@ impl Variant {
             Variant::Pen(width) => tools.pencil_width = width,
             Variant::Rect(kind) => tools.shape = kind.config_name().into(),
             Variant::Text(size) => tools.text_size = size,
+            Variant::Step { square } => {
+                tools.step_shape = if square { "square" } else { "circle" }.into();
+            }
+            Variant::Mosaic { blur } => {
+                tools.mosaic = if blur { "blur" } else { "pixel" }.into();
+            }
         }
     }
+
+    /// The variant's name in its tooltip.
+    pub fn label(self) -> &'static str {
+        match self {
+            Variant::Arrow { head: true, width } if width <= 3 => "Стрелка",
+            Variant::Arrow { head: true, .. } => "Толстая стрелка",
+            Variant::Arrow { width, .. } if width <= 3 => "Линия",
+            Variant::Arrow { .. } => "Толстая линия",
+            Variant::Pen(0..=2) => "Тонкий",
+            Variant::Pen(3..=5) => "Средний",
+            Variant::Pen(_) => "Толстый",
+            Variant::Rect(Outline::Rect) => "Прямоугольник",
+            Variant::Rect(Outline::Round) => "Скруглённый",
+            Variant::Rect(Outline::Ellipse) => "Эллипс",
+            Variant::Text(0..=16) => "Мелкий",
+            Variant::Text(17..=24) => "Средний",
+            Variant::Text(_) => "Крупный",
+            Variant::Step { square: false } => "В кружках",
+            Variant::Step { square: true } => "В квадратах",
+            Variant::Mosaic { blur: false } => "Пиксели",
+            Variant::Mosaic { blur: true } => "Размытие",
+        }
+    }
+}
+
+/// The steps are drawn in squares (`tools.step_shape`); anything else: circles.
+pub fn square_steps(tools: &Tools) -> bool {
+    tools.step_shape.trim().eq_ignore_ascii_case("square")
+}
+
+/// The mosaic blurs (`tools.mosaic`); anything else: blocks.
+pub fn blur_mosaic(tools: &Tools) -> bool {
+    tools.mosaic.trim().eq_ignore_ascii_case("blur")
 }
 
 /// The outline the rectangle tool draws (`tools.shape`).
@@ -194,13 +260,13 @@ pub type Pt = (f32, f32);
 const HEAD_LEN: f32 = 6.0;
 const HEAD_HALF: f32 = 3.2;
 
-/// The stroke width at which the head unit equals the width.
-const HEAD_BASE: f32 = 3.0;
+/// The head unit per pixel of stroke width.
+const HEAD_SCALE: f32 = 0.87;
 
-/// The size unit of an arrow head: it grows as the square root of the stroke width,
-/// so a thick arrow keeps a compact head instead of a huge one.
+/// The size unit of an arrow head: in step with the stroke width, so the thin arrow
+/// gets a smaller head than the thick one and both scale with the DPI.
 fn head_unit(width: f32) -> f32 {
-    (width * HEAD_BASE).sqrt()
+    width * HEAD_SCALE
 }
 
 /// Corner radius of the rounded rectangle, in stroke widths.
@@ -247,19 +313,24 @@ pub enum Shape {
         color: u32,
         size: f32,
     },
-    /// A filled circle `diameter` wide centered on `at`, with the number `n` in it.
+    /// A filled circle (or a rounded square) `diameter` wide centered on `at`, with the
+    /// number `n` in it.
     Step {
         at: Pt,
         n: u32,
         color: u32,
         diameter: f32,
+        square: bool,
     },
-    /// The box between two corners under a mosaic. The blocks lie on a screen-wide grid
-    /// of `block` px; `cells` holds the average colors of the `cols` × `rows` blocks
-    /// from block `(col, row)` that the box touches.
+    /// The box between two corners under a mosaic, at least `min` px on each side. The
+    /// blocks lie on a screen-wide grid of `block` px; `cells` holds the average colors
+    /// of the `cols` × `rows` blocks from block `(col, row)` that the box touches. With
+    /// `blur`, the blocks are drawn smoothly blended into each other.
     Mosaic {
         from: Pt,
         to: Pt,
+        min: f32,
+        blur: bool,
         block: i32,
         col: i32,
         row: i32,
@@ -273,9 +344,16 @@ pub enum Shape {
 pub const STEP_DIAMETER: f32 = 26.0;
 const STEP_TEXT: f32 = 0.58;
 
+/// Corner radius of a square step, in diameters.
+const STEP_SQUARE_RADIUS: f32 = 0.22;
+
 /// The side of a mosaic block, in logical pixels: coarse enough that text under it
 /// cannot be read back.
 pub const MOSAIC_BLOCK: f32 = 10.0;
+
+/// The narrowest side of a mosaic, in logical pixels: a drag along a line of text
+/// covers the whole line, not a sliver under the cursor.
+pub const MOSAIC_MIN: f32 = 24.0;
 
 /// The number on a step circle: white, dark on light colors (white, yellow, gray).
 fn step_ink(color: u32) -> u32 {
@@ -287,9 +365,16 @@ fn step_ink(color: u32) -> u32 {
     }
 }
 
-/// The whole pixels the mosaic box covers: x0, y0, x1, y1.
-fn mosaic_box(from: Pt, to: Pt) -> (i32, i32, i32, i32) {
-    let (lo, hi) = span(from, to);
+/// The whole pixels the mosaic box covers: x0, y0, x1, y1. A side shorter than `min`
+/// grows to it around its middle.
+fn mosaic_box(from: Pt, to: Pt, min: f32) -> (i32, i32, i32, i32) {
+    let (mut lo, mut hi) = span(from, to);
+    for (a, b) in [(&mut lo.0, &mut hi.0), (&mut lo.1, &mut hi.1)] {
+        if *b - *a < min {
+            let mid = (*a + *b) / 2.0;
+            (*a, *b) = (mid - min / 2.0, mid + min / 2.0);
+        }
+    }
     (
         lo.0.floor() as i32,
         lo.1.floor() as i32,
@@ -433,21 +518,25 @@ impl Shape {
         shape
     }
 
-    /// Step number `n`, a circle `diameter` wide centered on `at`.
-    pub fn step(at: Pt, n: u32, color: u32, diameter: f32) -> Shape {
+    /// Step number `n`, a circle (or a square) `diameter` wide centered on `at`.
+    pub fn step(at: Pt, n: u32, color: u32, diameter: f32, square: bool) -> Shape {
         Shape::Step {
             at,
             n,
             color,
             diameter,
+            square,
         }
     }
 
-    /// An empty mosaic at `at` with blocks of `block` px; `sample` fills it.
-    pub fn mosaic(at: Pt, block: i32) -> Shape {
+    /// An empty mosaic at `at` with blocks of `block` px, at least `min` px on a side;
+    /// `sample` fills it.
+    pub fn mosaic(at: Pt, block: i32, min: f32, blur: bool) -> Shape {
         Shape::Mosaic {
             from: at,
             to: at,
+            min,
+            blur,
             block: block.max(1),
             col: 0,
             row: 0,
@@ -463,18 +552,20 @@ impl Shape {
         let Shape::Mosaic {
             from,
             to,
+            min,
             block,
             col,
             row,
             cols,
             rows,
             cells,
+            ..
         } = self
         else {
             return false;
         };
         let b = *block;
-        let (x0, y0, x1, y1) = mosaic_box(*from, *to);
+        let (x0, y0, x1, y1) = mosaic_box(*from, *to, *min);
         let (x0, y0) = (x0.clamp(0, width), y0.clamp(0, height));
         let (x1, y1) = (x1.clamp(x0, width), y1.clamp(y0, height));
         let grid = if x1 > x0 && y1 > y0 {
@@ -551,6 +642,22 @@ impl Shape {
         }
     }
 
+    /// The top left corner of a text shape.
+    pub fn text_at(&self) -> Option<Pt> {
+        match self {
+            Shape::Text { at, .. } => Some(*at),
+            _ => None,
+        }
+    }
+
+    /// Moves a text shape to the top left corner `p`, on whole pixels so the glyphs
+    /// stay crisp.
+    pub fn set_text_at(&mut self, p: Pt) {
+        if let Shape::Text { at, .. } = self {
+            *at = (p.0.round(), p.1.round());
+        }
+    }
+
     pub fn set_color(&mut self, value: u32) {
         match self {
             Shape::Arrow { color, .. }
@@ -611,9 +718,10 @@ impl Shape {
             }
             Shape::Text { text, .. } => !text.trim().is_empty(),
             Shape::Step { .. } => true,
+            // a drag along a line is enough: the box grows to its minimum around it
             Shape::Mosaic { from, to, .. } => {
                 let (_, _, w, h) = frame_box(*from, *to);
-                w >= 3.0 && h >= 3.0
+                w.max(h) >= 3.0
             }
         }
     }
@@ -646,8 +754,8 @@ impl Shape {
                 box_bounds(*at, (at.0 + w + caret_width(*size) + 1.0, at.1 + h), pad)
             }
             Shape::Step { at, diameter, .. } => box_bounds(*at, *at, diameter / 2.0 + 2.0),
-            Shape::Mosaic { from, to, .. } => {
-                let (x0, y0, x1, y1) = mosaic_box(*from, *to);
+            Shape::Mosaic { from, to, min, .. } => {
+                let (x0, y0, x1, y1) = mosaic_box(*from, *to, *min);
                 Rect::from_points(x0 - 1, y0 - 1, x1 + 1, y1 + 1)
             }
         }
@@ -731,10 +839,15 @@ impl Shape {
                 n,
                 color,
                 diameter,
+                square,
             } => {
                 let (cx, cy) = at(*center);
-                let r = diameter / 2.0;
-                g.fill_ellipse(cx - r, cy - r, *diameter, *diameter, *color);
+                let (r, d) = (diameter / 2.0, *diameter);
+                if *square {
+                    g.fill_round(cx - r, cy - r, d, d, d * STEP_SQUARE_RADIUS, *color);
+                } else {
+                    g.fill_ellipse(cx - r, cy - r, d, d, *color);
+                }
                 let label = n.to_string();
                 // two and more digits get smaller to stay inside the circle
                 let size = diameter * STEP_TEXT * if label.len() > 1 { 0.8 } else { 1.0 };
@@ -743,6 +856,8 @@ impl Shape {
             Shape::Mosaic {
                 from,
                 to,
+                min,
+                blur,
                 block,
                 col,
                 row,
@@ -750,14 +865,12 @@ impl Shape {
                 rows,
                 cells,
             } => {
-                let (x0, y0, x1, y1) = mosaic_box(*from, *to);
+                let (x0, y0, x1, y1) = mosaic_box(*from, *to, *min);
                 let b = *block as f32;
                 g.draw_cells(
                     cells,
-                    *cols,
-                    *rows,
-                    *col as f32 * b + dx,
-                    *row as f32 * b + dy,
+                    (*cols, *rows),
+                    (*col as f32 * b + dx, *row as f32 * b + dy),
                     b,
                     (
                         x0 as f32 + dx,
@@ -765,6 +878,7 @@ impl Shape {
                         (x1 - x0) as f32,
                         (y1 - y0) as f32,
                     ),
+                    *blur,
                 );
             }
         }
@@ -937,10 +1051,13 @@ mod tests {
 
     #[test]
     fn variants_round_trip_through_the_config() {
-        for tool in [Tool::Arrow, Tool::Pen, Tool::Rect, Tool::Text] {
+        for tool in Tool::ALL {
             let mut tools = Tools::default();
-            assert_eq!(tool.variant_index(&tools), 0, "{tool:?}: the default first");
+            // the medium text size is the default, every other tool starts first
+            let default = if tool == Tool::Text { 1 } else { 0 };
+            assert_eq!(tool.variant_index(&tools), default, "{tool:?}: the default");
             for (i, v) in tool.variants().iter().enumerate() {
+                assert!(!v.label().is_empty());
                 v.apply(&mut tools);
                 assert_eq!(tool.variant_index(&tools), i, "{tool:?}: {v:?}");
             }
@@ -962,6 +1079,35 @@ mod tests {
         assert_eq!(Tool::Arrow.variant_index(&tools), 2);
         Variant::Rect(Outline::Ellipse).apply(&mut tools);
         assert_eq!(Outline::from_config(&tools.shape), Outline::Ellipse);
+        // an unknown look falls back to the first variant
+        tools.step_shape = "hexagon".into();
+        tools.mosaic = " Blur ".into();
+        assert_eq!(Tool::Steps.variant_index(&tools), 0);
+        assert_eq!(Tool::Mosaic.variant_index(&tools), 1);
+    }
+
+    #[test]
+    fn thin_arrow_gets_a_smaller_head() {
+        let len = |w: f32| {
+            let a = arrow_geom((0.0, 0.0), (300.0, 0.0), w).unwrap();
+            a.head[0].0 - (a.head[1].0 + a.head[2].0) / 2.0
+        };
+        assert!(len(3.0) < len(4.0) * 0.8);
+        // the head scales with the DPI
+        assert!((len(6.0) - len(3.0) * 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn text_moves_on_whole_pixels() {
+        let mut shape = Shape::text((10.0, 20.0), 0, 16.0);
+        shape.set_text("ab".into());
+        shape.set_text_at((40.4, 7.6));
+        assert_eq!(shape.text_at(), Some((40.0, 8.0)));
+        assert_eq!(shape.text_value(), Some("ab"));
+        assert!(inside(shape.bounds(), (40.0, 8.0)));
+        let mut arrow = Shape::arrow((0.0, 0.0), (9.0, 9.0), 0, 3.0, true);
+        arrow.set_text_at((5.0, 5.0));
+        assert_eq!(arrow.text_at(), None);
     }
 
     #[test]
@@ -999,8 +1145,12 @@ mod tests {
         // the buttons after the tools are actions
         assert_eq!(Tool::ALL.len(), ui::BTN_COLOR);
         assert_eq!(Tool::from_button(ui::BTN_COLOR), None);
-        assert!(Tool::Steps.variants().is_empty());
-        assert!(Tool::Mosaic.variants().is_empty());
+        // text sits right before the color
+        assert_eq!(Tool::Text.button() + 1, ui::BTN_COLOR);
+        for tool in Tool::ALL {
+            assert!(!tool.variants().is_empty(), "{tool:?} has options");
+            assert!(!tool.label().is_empty());
+        }
     }
 
     /// A BGRA image `w` × `h` whose pixel is `f(x, y)` as 0xRRGGBB.
@@ -1034,7 +1184,7 @@ mod tests {
         // left half black, right half white, cut through the middle of a block
         let (w, h) = (40, 30);
         let px = image(w, h, |x, _| if x < 15 { 0 } else { 0xFF_FFFF });
-        let mut m = Shape::mosaic((12.0, 3.0), 10);
+        let mut m = Shape::mosaic((12.0, 3.0), 10, 0.0, false);
         assert!(!m.is_visible(), "a click hides nothing");
         let mut dirty = Vec::new();
         m.drag_to((27.5, 14.0), &mut dirty);
@@ -1053,7 +1203,7 @@ mod tests {
     fn mosaic_keeps_sampled_blocks_and_stays_on_the_image() {
         let (w, h) = (25, 25);
         let px = image(w, h, |x, y| (x * 10 + y) as u32);
-        let mut m = Shape::mosaic((22.0, 22.0), 10);
+        let mut m = Shape::mosaic((22.0, 22.0), 10, 0.0, false);
         let mut dirty = Vec::new();
         m.drag_to((15.0, 15.0), &mut dirty);
         m.sample(&px, w, h);
@@ -1074,10 +1224,34 @@ mod tests {
             "the edge block averages only what lies on the image"
         );
         // off the image there is nothing to sample
-        let mut off = Shape::mosaic((-30.0, -30.0), 10);
+        let mut off = Shape::mosaic((-30.0, -30.0), 10, 0.0, false);
         off.drag_to((-5.0, -5.0), &mut dirty);
         off.sample(&px, w, h);
         assert_eq!(mosaic_grid(&off).2, 0);
+    }
+
+    #[test]
+    fn mosaic_dragged_along_a_line_covers_its_height() {
+        let (w, h) = (200, 100);
+        let px = image(w, h, |x, y| (x + y) as u32);
+        let mut m = Shape::mosaic((20.0, 50.0), 10, 24.0, false);
+        let mut dirty = Vec::new();
+        m.drag_to((150.0, 52.0), &mut dirty);
+        assert!(m.is_visible(), "a flat drag is a mosaic");
+        m.sample(&px, w, h);
+        let r = m.bounds();
+        // 24 px around the line's middle, the length as dragged
+        assert!(inside(r, (20.0, 39.0)) && inside(r, (150.0, 63.0)), "{r:?}");
+        assert!(
+            !inside(r, (20.0, 36.0)) && !inside(r, (152.0, 50.0)),
+            "{r:?}"
+        );
+        let (_, row, _, rows, _) = mosaic_grid(&m);
+        assert_eq!((row, rows), (3, 4), "rows 39..63");
+        // a box larger than the minimum keeps its corners
+        let mut big = Shape::mosaic((20.0, 20.0), 10, 24.0, true);
+        big.drag_to((80.0, 70.0), &mut dirty);
+        assert!(!inside(big.bounds(), (20.0, 72.0)));
     }
 
     #[test]
@@ -1087,10 +1261,12 @@ mod tests {
         assert_eq!(step_ink(0xFFE5_3935), 0xFFFF_FFFF, "red");
         assert_eq!(step_ink(0xFF1E_88E5), 0xFFFF_FFFF, "blue");
         assert_eq!(step_ink(0xFF00_0000), 0xFFFF_FFFF, "black");
-        let s = Shape::step((40.0, 40.0), 3, 0xFFE5_3935, STEP_DIAMETER);
+        let s = Shape::step((40.0, 40.0), 3, 0xFFE5_3935, STEP_DIAMETER, false);
         assert!(s.is_visible());
         let r = s.bounds();
         assert!(inside(r, (27.0, 27.0)) && inside(r, (53.0, 53.0)));
+        let square = Shape::step((40.0, 40.0), 3, 0xFFE5_3935, STEP_DIAMETER, true);
+        assert_eq!(square.bounds(), r, "a square step is as large as a circle");
     }
 
     #[test]

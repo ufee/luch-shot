@@ -35,6 +35,12 @@ pub const OVERLAY_CLASS: &str = "LuchOverlay";
 pub const MAIN_CLASS: &str = "LuchMain";
 pub const HOTKEY_ID: i32 = 1;
 pub const TIMER_HOTKEY: usize = 1;
+/// The overlay's timer that shows the tooltip of the hovered button.
+pub const TIMER_TIP: usize = 2;
+/// How long the mouse rests on a button before its tooltip shows.
+const TIP_DELAY_MS: u32 = 450;
+/// A tooltip that just hid shows the next one at once within this time.
+const TIP_FOLLOW: std::time::Duration = std::time::Duration::from_millis(400);
 pub const TRAY_TIP: &str = "Luch — PrtScn: захват области";
 
 thread_local! {
@@ -72,6 +78,8 @@ pub enum Mode {
     Resizing,
     /// Dragging a shape of the active tool inside the selection.
     Drawing,
+    /// Dragging the text being typed.
+    MovingText,
     Selected,
     Palette,
     /// The options popover of a tool is open (a right click on its panel button).
@@ -163,6 +171,20 @@ fn resized(from: Rect, edges: Edges, dx: i32, dy: i32, w: i32, h: i32) -> Rect {
         y1 = (y1 + dy).clamp(0, h);
     }
     Rect::from_points(x0, y0, x1, y1)
+}
+
+/// What a tooltip belongs to: a panel button or a variant of the open popover.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TipAt {
+    Panel(usize),
+    Variant(usize),
+}
+
+/// A tooltip on the screen.
+struct Tip {
+    at: TipAt,
+    rect: Rect,
+    art: Art,
 }
 
 /// What the screen shows: the selection, its beam and its size label.
@@ -401,6 +423,12 @@ pub struct Overlay {
     palette_art: Option<(usize, Art)>,
     options_art: Option<(Tool, usize, Option<usize>, Art)>,
     label_art: Option<(String, Art)>,
+    /// The tooltip shown, the button its timer waits for, the button clicked (no tip
+    /// until the mouse leaves it) and when a tip last hid.
+    tip: Option<Tip>,
+    tip_wait: Option<TipAt>,
+    tip_done: Option<TipAt>,
+    tip_hidden: Option<std::time::Instant>,
 }
 
 impl Overlay {
@@ -453,7 +481,178 @@ impl Overlay {
             palette_art: None,
             options_art: None,
             label_art: None,
+            tip: None,
+            tip_wait: None,
+            tip_done: None,
+            tip_hidden: None,
         })
+    }
+
+    /// The button under the mouse that may show a tooltip.
+    fn tip_target(&self) -> Option<TipAt> {
+        match self.mode {
+            Mode::Selected => self.hover.map(TipAt::Panel),
+            Mode::Options => self.option_hover.map(TipAt::Variant),
+            _ => None,
+        }
+    }
+
+    /// Follows the hovered button: the tooltip waits a moment on a new one, moves at once
+    /// between neighbors and hides off the buttons.
+    fn sync_tip(&mut self) {
+        let target = self.tip_target();
+        if self.tip_done.is_some() {
+            if self.tip_done == target {
+                return;
+            }
+            self.tip_done = None;
+        }
+        if self.tip.as_ref().map(|t| t.at) == target
+            || (self.tip.is_none() && self.tip_wait == target)
+        {
+            return;
+        }
+        let shown = self.tip.is_some() || self.tip_hidden.is_some_and(|t| t.elapsed() < TIP_FOLLOW);
+        self.hide_tip();
+        match target {
+            Some(at) if shown => self.show_tip(at),
+            Some(at) => {
+                self.tip_wait = Some(at);
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_TIP, TIP_DELAY_MS, None);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Hides the tooltip and stops its timer.
+    fn hide_tip(&mut self) {
+        if self.tip_wait.take().is_some() {
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_TIP);
+            }
+        }
+        if let Some(tip) = self.tip.take() {
+            self.marks.push(tip.rect);
+            self.tip_hidden = Some(std::time::Instant::now());
+            self.invalidate();
+        }
+    }
+
+    /// A click or a key hides the tooltip until the mouse leaves the button.
+    fn drop_tip(&mut self) {
+        self.tip_done = self.tip_target();
+        self.hide_tip();
+        self.tip_hidden = None;
+    }
+
+    /// The tooltip timer fired: shows the tip if the mouse still rests on its button.
+    fn on_tip_timer(&mut self) {
+        let wait = self.tip_wait.take();
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_TIP);
+        }
+        if let Some(at) = wait
+            && self.tip_target() == Some(at)
+        {
+            self.show_tip(at);
+        }
+    }
+
+    fn show_tip(&mut self, at: TipAt) {
+        let Some(sel) = self.sel else { return };
+        let (text, button, away_up) = match at {
+            TipAt::Panel(i) => {
+                let text = match Tool::from_button(i) {
+                    Some(tool) => format!("{} · ПКМ — варианты", tool.label()),
+                    None => match i {
+                        ui::BTN_COLOR => "Цвет  1–0".into(),
+                        ui::BTN_UNDO => "Отменить  Ctrl+Z".into(),
+                        ui::BTN_SAVE => "Сохранить  Ctrl+S".into(),
+                        ui::BTN_COPY => "Копировать  Enter".into(),
+                        ui::BTN_CLOSE => "Закрыть  Esc".into(),
+                        _ => return,
+                    },
+                };
+                let (bx, by, bw, bh) = ui::panel_button_rect(self.m, i);
+                let (px, py) = self.panel_pos;
+                let button = Rect {
+                    x: px + bx,
+                    y: py + by,
+                    w: bw,
+                    h: bh,
+                };
+                // away from the selection: under a panel below it, over a panel above it
+                (text, button, py + self.m.panel_h() <= sel.y)
+            }
+            TipAt::Variant(i) => {
+                let Some(variant) = self.options_tool.variants().get(i) else {
+                    return;
+                };
+                let (bx, by, bw, bh) = ui::options_button_rect(self.m, i);
+                let r = self.options_rect();
+                let button = Rect {
+                    x: r.x + bx,
+                    y: r.y + by,
+                    w: bw,
+                    h: bh,
+                };
+                // away from the panel
+                (variant.label().to_string(), button, r.y < self.panel_pos.1)
+            }
+        };
+        let art = ui::render_label(&text, self.m);
+        let screen = self.screen_of(sel);
+        let gap = self.m.px(8.0);
+        let (x, y) = tip_position(button, (art.w, art.h), away_up, gap, screen);
+        let rect = Rect {
+            x,
+            y,
+            w: art.w,
+            h: art.h,
+        };
+        self.marks.push(rect);
+        self.tip = Some(Tip { at, rect, art });
+        self.invalidate();
+    }
+
+    /// Starts dragging the text being typed by the point `(x, y)` on it.
+    fn begin_move_text(&mut self, x: i32, y: i32) {
+        let Some(at) = self.typing.as_ref().and_then(Shape::text_at) else {
+            return;
+        };
+        self.mode = Mode::MovingText;
+        self.anchor = (x - at.0 as i32, y - at.1 as i32);
+        self.hover = None;
+        self.mark_ui();
+        unsafe {
+            SetCapture(self.hwnd);
+        }
+    }
+
+    /// Moves the text being typed after the mouse; its grab point stays in the selection.
+    fn update_move_text(&mut self, x: i32, y: i32) {
+        let (Some(sel), Some(shape)) = (self.sel, self.typing.as_mut()) else {
+            return;
+        };
+        let x = x.clamp(sel.x, sel.x + sel.w - 1);
+        let y = y.clamp(sel.y, sel.y + sel.h - 1);
+        let at = ((x - self.anchor.0) as f32, (y - self.anchor.1) as f32);
+        if shape.text_at() == Some(at) {
+            return;
+        }
+        let before = shape.bounds();
+        shape.set_text_at(at);
+        self.marks.extend([before, shape.bounds()]);
+        self.invalidate();
+    }
+
+    /// The point is on the text being typed.
+    fn on_typing(&self, x: i32, y: i32) -> bool {
+        self.typing
+            .as_ref()
+            .is_some_and(|t| contains(t.bounds(), x, y))
     }
 
     fn invalidate(&self) {
@@ -619,10 +818,15 @@ impl Overlay {
                 return;
             }
             Tool::Steps => {
-                self.place_step(p, color);
+                self.place_step(p, color, draw::square_steps(tools));
                 return;
             }
-            Tool::Mosaic => Shape::mosaic(p, self.m.px(draw::MOSAIC_BLOCK)),
+            Tool::Mosaic => Shape::mosaic(
+                p,
+                self.m.px(draw::MOSAIC_BLOCK),
+                self.m.f(draw::MOSAIC_MIN),
+                draw::blur_mosaic(tools),
+            ),
         });
         self.mode = Mode::Drawing;
         unsafe {
@@ -645,14 +849,15 @@ impl Overlay {
 
     /// Puts the next step number at `p`: one more than the steps already drawn, so
     /// undo takes the count back.
-    fn place_step(&mut self, p: draw::Pt, color: u32) {
+    fn place_step(&mut self, p: draw::Pt, color: u32, square: bool) {
         self.commit_text();
         let steps = self
             .shapes
             .iter()
             .filter(|s| matches!(s, Shape::Step { .. }))
             .count();
-        let shape = Shape::step(p, steps as u32 + 1, color, self.m.f(draw::STEP_DIAMETER));
+        let d = self.m.f(draw::STEP_DIAMETER);
+        let shape = Shape::step(p, steps as u32 + 1, color, d, square);
         self.marks.push(shape.bounds());
         self.shapes.push(shape);
         self.invalidate();
@@ -965,13 +1170,22 @@ impl Overlay {
             let text = format!("{} × {}", r.w, r.h);
             self.ensure_label(&text);
             if let Some((_, art)) = &self.label_art {
+                let (x, y) = label_position(r, (art.w, art.h), screen, self.m.px(6.0));
                 label_rect = Some(Rect {
-                    x: fit(r.x, art.w, screen.x, screen.w),
-                    y: fit(r.y - art.h - self.m.px(6.0), art.h, screen.y, screen.h),
+                    x,
+                    y,
                     w: art.w,
                     h: art.h,
                 });
             }
+        }
+        // a tooltip whose button lost the mouse (a mode change, a drag) goes away
+        if self
+            .tip
+            .as_ref()
+            .is_some_and(|t| Some(t.at) != self.tip_target())
+        {
+            self.hide_tip();
         }
 
         let now = Shown {
@@ -1064,7 +1278,8 @@ impl Overlay {
                     }
                 }
 
-                if self.mode.panel_ready() || self.mode == Mode::Drawing {
+                if self.mode.panel_ready() || matches!(self.mode, Mode::Drawing | Mode::MovingText)
+                {
                     self.ensure_panel(color, tools);
                     if let Some((_, art)) = &self.panel_art {
                         let (px, py) = self.panel_pos;
@@ -1087,6 +1302,10 @@ impl Overlay {
                             g.draw_image(art.bmp, px - margin, py - margin, art.w, art.h);
                         }
                     }
+                }
+                if let Some(tip) = &self.tip {
+                    let r = tip.rect;
+                    g.draw_image(tip.art.bmp, r.x, r.y, r.w, r.h);
                 }
             }
             let _ = DeleteObject(rgn.into());
@@ -1201,6 +1420,41 @@ fn panel_position(sel: Rect, screen: Rect, m: Metrics) -> (i32, i32) {
     (px, fit(py, ph, screen.y, screen.h))
 }
 
+/// The size label of `sel`, `size` big: above the selection, else to its left, else to
+/// its right, and only when none fits on its monitor `screen`, inside its top left corner.
+fn label_position(sel: Rect, (w, h): (i32, i32), screen: Rect, gap: i32) -> (i32, i32) {
+    let (right, bottom) = (screen.x + screen.w, screen.y + screen.h);
+    let beside_y = fit(sel.y, h, screen.y, screen.h);
+    if sel.y - gap - h >= screen.y {
+        (fit(sel.x, w, screen.x, screen.w), sel.y - gap - h)
+    } else if sel.x - gap - w >= screen.x {
+        (sel.x - gap - w, beside_y)
+    } else if sel.x + sel.w + gap + w <= right {
+        (sel.x + sel.w + gap, beside_y)
+    } else {
+        (
+            fit(sel.x + gap, w, screen.x, right - screen.x),
+            fit(sel.y + gap, h, screen.y, bottom - screen.y),
+        )
+    }
+}
+
+/// A tooltip of `size` centered on `button`, `gap` above it when `up`, else below; it
+/// flips if it does not fit on the monitor `screen`.
+fn tip_position(button: Rect, (w, h): (i32, i32), up: bool, gap: i32, screen: Rect) -> (i32, i32) {
+    let x = fit(button.x + (button.w - w) / 2, w, screen.x, screen.w);
+    let above = button.y - gap - h;
+    let below = button.y + button.h + gap;
+    let fits = |y: i32| y >= screen.y && y + h <= screen.y + screen.h;
+    let (first, second) = if up { (above, below) } else { (below, above) };
+    let y = if fits(first) || !fits(second) {
+        first
+    } else {
+        second
+    };
+    (x, fit(y, h, screen.y, screen.h))
+}
+
 fn palette_position(panel: (i32, i32), sel: Rect, screen: Rect, m: Metrics) -> (i32, i32) {
     let size = (m.pal_w(), m.pal_h());
     popup_position(panel, ui::BTN_COLOR, size, m.px(6.0), sel, screen, m)
@@ -1258,6 +1512,8 @@ pub struct App {
     pub tray: Tray,
     pub tray_msg: u32,
     pub hotkey_ok: bool,
+    /// The file the last tray notification announced: a click on it shows the file.
+    saved: Option<std::path::PathBuf>,
     #[allow(dead_code)]
     gp: ui::GdiPlus,
 }
@@ -1271,8 +1527,39 @@ impl App {
             tray,
             tray_msg,
             hotkey_ok: false,
+            saved: None,
             gp,
         }
+    }
+
+    /// A tray notification; it replaces the one shown, so a click no longer opens a file.
+    fn notify(&mut self, text: &str, warning: bool) {
+        self.saved = None;
+        tray::balloon(self.hwnd, "Luch", text, warning);
+    }
+
+    /// A click on the tray notification: after a save, Explorer shows the file.
+    pub fn on_balloon_click(&mut self) {
+        let Some(path) = self.saved.take() else {
+            return;
+        };
+        let exe = wide("explorer.exe");
+        let args = wide(&format!("/select,\"{}\"", path.display()));
+        unsafe {
+            ShellExecuteW(
+                None,
+                windows::core::PCWSTR::null(),
+                pcw(&exe),
+                pcw(&args),
+                windows::core::PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
+        }
+    }
+
+    /// The tray notification went away unclicked.
+    pub fn on_balloon_gone(&mut self) {
+        self.saved = None;
     }
 
     pub fn startup(&mut self) {
@@ -1301,10 +1588,7 @@ impl App {
                 Err(e) => {
                     self.hotkey_ok = false;
                     log::warn(&format!("не удалось занять PrtScn: {e}"));
-                    tray::balloon(
-                        self.hwnd,
-                        "Luch",
-                        "Printscreen занят другой программой (например, Flameshot). Закройте её — попробую снова через минуту.",
+                    self.notify("Printscreen занят другой программой (например, Flameshot). Закройте её — попробую снова через минуту.",
                         true,
                     );
                     SetTimer(Some(self.hwnd), TIMER_HOTKEY, 60_000, None);
@@ -1342,12 +1626,7 @@ impl App {
             }
             Err(e) => {
                 log::error(&format!("захват не удался: {e}"));
-                tray::balloon(
-                    self.hwnd,
-                    "Luch",
-                    &format!("Не удалось захватить экран: {e}"),
-                    true,
-                );
+                self.notify(&format!("Не удалось захватить экран: {e}"), true);
             }
         }
     }
@@ -1418,15 +1697,13 @@ impl App {
             Ok(()) => {
                 log::info(&format!("скопировано {}×{}", sel.w, sel.h));
                 self.close_overlay();
+                if self.cfg.notify_copy {
+                    self.notify("Скопировано в буфер обмена", false);
+                }
             }
             Err(e) => {
                 log::error(&format!("буфер обмена: {e}"));
-                tray::balloon(
-                    self.hwnd,
-                    "Luch",
-                    &format!("Не удалось скопировать: {e}"),
-                    true,
-                );
+                self.notify(&format!("Не удалось скопировать: {e}"), true);
             }
         }
     }
@@ -1456,17 +1733,16 @@ impl App {
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
-                tray::balloon(self.hwnd, "Luch", &format!("Сохранено: {name}"), false);
+                self.notify(
+                    &format!("Сохранено: {name}\nНажмите, чтобы показать в папке"),
+                    false,
+                );
+                self.saved = Some(path);
                 self.close_overlay();
             }
             Err(e) => {
                 log::error(&format!("сохранение: {e}"));
-                tray::balloon(
-                    self.hwnd,
-                    "Luch",
-                    &format!("Не удалось сохранить: {e}"),
-                    true,
-                );
+                self.notify(&format!("Не удалось сохранить: {e}"), true);
             }
         }
     }
@@ -1611,7 +1887,7 @@ impl App {
             return Cursor::Arrow;
         };
         match overlay.mode {
-            Mode::Moving => Cursor::Move,
+            Mode::Moving | Mode::MovingText => Cursor::Move,
             Mode::Resizing => overlay.edges.cursor(),
             Mode::Drawing => Cursor::Cross,
             Mode::Selected | Mode::Palette | Mode::Options => {
@@ -1627,6 +1903,10 @@ impl App {
                 }
                 if overlay.on_ui(x, y) {
                     return Cursor::Arrow;
+                }
+                // the text being typed is dragged by itself
+                if overlay.mode == Mode::Selected && overlay.on_typing(x, y) {
+                    return Cursor::Move;
                 }
                 if overlay.mode == Mode::Selected
                     && let Some(tool) = overlay.tool
@@ -1659,6 +1939,7 @@ impl App {
             Mode::Moving => overlay.update_move(x, y),
             Mode::Resizing => overlay.update_resize(x, y),
             Mode::Drawing => overlay.update_draw(x, y),
+            Mode::MovingText => overlay.update_move_text(x, y),
             Mode::Selected => {
                 let hover = overlay.hit_panel(x, y);
                 if hover != overlay.hover {
@@ -1683,6 +1964,7 @@ impl App {
             }
             Mode::Armed => {}
         }
+        overlay.sync_tip();
     }
 
     pub fn on_lbutton_down(&mut self, x: i32, y: i32) {
@@ -1691,6 +1973,7 @@ impl App {
             let Some(overlay) = self.overlay.as_mut() else {
                 return;
             };
+            overlay.drop_tip();
             if matches!(overlay.mode, Mode::Palette | Mode::Options) {
                 if let Some(index) = overlay.hit_palette(x, y) {
                     Some(Action::Pick(index))
@@ -1720,6 +2003,10 @@ impl App {
                 match overlay.hit_panel(x, y).and_then(panel_action) {
                     Some(a) => Some(a),
                     None if overlay.on_ui(x, y) => None,
+                    None if overlay.on_typing(x, y) => {
+                        overlay.begin_move_text(x, y);
+                        None
+                    }
                     None => {
                         // with a tool, the inside of the selection is for drawing and a
                         // press outside it starts no new selection, so the shapes stay;
@@ -1769,6 +2056,16 @@ impl App {
             overlay.end_draw();
             return;
         }
+        if let Some(overlay) = self.overlay.as_mut()
+            && overlay.mode == Mode::MovingText
+        {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            overlay.mode = Mode::Selected;
+            overlay.mark_ui();
+            return;
+        }
         let mut cancel = false;
         if let Some(overlay) = self.overlay.as_mut()
             && matches!(
@@ -1807,6 +2104,9 @@ impl App {
     /// A right click on a tool's panel button opens its options; with a popup open, a
     /// right click elsewhere closes it; otherwise it cancels the capture.
     pub fn on_right_click(&mut self, x: i32, y: i32) {
+        if let Some(overlay) = self.overlay.as_mut() {
+            overlay.drop_tip();
+        }
         if let Some(overlay) = self.overlay.as_mut()
             && overlay.mode.panel_ready()
         {
@@ -1827,6 +2127,9 @@ impl App {
     }
 
     pub fn on_key(&mut self, vk: u32) {
+        if let Some(overlay) = self.overlay.as_mut() {
+            overlay.drop_tip();
+        }
         let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
         // while typing, Enter and the digits are text (WM_CHAR); Ctrl+Enter still copies
         let typing = self.is_typing();
@@ -1906,7 +2209,7 @@ impl App {
         perf.paint_ms.push(ms_since(started));
         if matches!(
             overlay.mode,
-            Mode::Selecting | Mode::Moving | Mode::Resizing | Mode::Drawing
+            Mode::Selecting | Mode::Moving | Mode::Resizing | Mode::Drawing | Mode::MovingText
         ) {
             let now = std::time::Instant::now();
             if let Some(last) = perf.last_drag_paint {
@@ -1962,11 +2265,11 @@ impl App {
                     "Автозапуск выключен"
                 };
                 log::info(text);
-                tray::balloon(self.hwnd, "Luch", text, false);
+                self.notify(text, false);
             }
             Err(e) => {
                 log::error(&format!("автозапуск: {e}"));
-                tray::balloon(self.hwnd, "Luch", &format!("Автозапуск: {e}"), true);
+                self.notify(&format!("Автозапуск: {e}"), true);
             }
         }
     }
@@ -1982,6 +2285,26 @@ impl App {
         } else {
             "луч выключен"
         });
+    }
+
+    /// Turns the notification after a copy on or off.
+    pub fn toggle_notify_copy(&mut self) {
+        self.cfg.notify_copy = !self.cfg.notify_copy;
+        if let Err(e) = self.cfg.save() {
+            log::warn(&format!("конфиг: {e}"));
+        }
+        log::info(if self.cfg.notify_copy {
+            "уведомление о копировании включено"
+        } else {
+            "уведомление о копировании выключено"
+        });
+    }
+
+    /// The overlay's tooltip timer fired.
+    pub fn on_tip_timer(&mut self) {
+        if let Some(overlay) = self.overlay.as_mut() {
+            overlay.on_tip_timer();
+        }
     }
 
     pub fn shutdown(&mut self) {
@@ -2184,6 +2507,60 @@ mod tests {
         assert!(ax >= screen.x && ay + m.pal_h() <= screen.y + screen.h);
         // the palette hangs right under the panel, its top on the selection's top
         assert_eq!(ay, sel.y);
+    }
+
+    #[test]
+    fn size_label_goes_above_then_left_then_right_then_inside() {
+        // a monitor right of the primary one
+        let screen = Rect {
+            x: 1920,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        };
+        let (size, gap) = ((80, 24), 6);
+        let sel = |x, y, w, h| Rect { x, y, w, h };
+        // room above
+        let r = sel(2200, 300, 400, 200);
+        assert_eq!(label_position(r, size, screen, gap), (2200, 300 - 6 - 24));
+        // at the top edge: to the left, its top on the selection's top
+        let r = sel(2200, 0, 400, 200);
+        assert_eq!(label_position(r, size, screen, gap), (2200 - 6 - 80, 0));
+        // at the top left corner: to the right
+        let r = sel(1920, 10, 400, 200);
+        assert_eq!(label_position(r, size, screen, gap), (1920 + 400 + 6, 10));
+        // the whole monitor: inside the top left corner
+        assert_eq!(label_position(screen, size, screen, gap), (1920 + 6, 6));
+        // the label beside a selection that sticks out below stays on the monitor
+        let r = sel(2200, 5, 400, 1075);
+        let (_, y) = label_position(r, size, screen, gap);
+        assert!(y >= 0 && y + 24 <= 1080);
+    }
+
+    #[test]
+    fn tooltip_hangs_away_and_flips_at_the_edge() {
+        let screen = Rect {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        };
+        let button = Rect {
+            x: 100,
+            y: 500,
+            w: 30,
+            h: 30,
+        };
+        // centered on the button, on the asked side
+        assert_eq!(tip_position(button, (60, 20), false, 8, screen), (85, 538));
+        assert_eq!(tip_position(button, (60, 20), true, 8, screen), (85, 472));
+        // no room below: above; pinned to the screen's left edge
+        let low = Rect {
+            x: 0,
+            y: 1050,
+            ..button
+        };
+        assert_eq!(tip_position(low, (60, 20), false, 8, screen), (0, 1022));
     }
 
     #[test]

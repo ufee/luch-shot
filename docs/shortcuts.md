@@ -19,11 +19,13 @@ Mouse:
 |---|---|
 | Left click on the tray icon | Capture an area |
 | Right click on the tray icon | Tray menu |
+| Click on the notification after a save | Open the folder with the file selected |
 | Drag in the overlay | Select an area; outside the panel, starts a new selection |
 | Right click while selecting | Cancel |
 | Click on the color square | Open or close the palette |
-| Click on **Arrow**, **Pen**, **Rectangle**, **Text**, **Steps** or **Mosaic** | Turn the tool on or off |
-| Right click on a tool | Open or close its options: arrow or line and thickness, pen thickness, outline, text size |
+| Click on **Arrow**, **Pen**, **Rectangle**, **Steps**, **Mosaic** or **Text** | Turn the tool on or off |
+| Right click on a tool | Open or close its options: arrow or line and thickness, pen thickness, outline, circles or squares, blocks or blur, text size |
 | Drag inside the selection with a tool on | Draw an arrow, a line, a rectangle or a mosaic |
 | Click inside the selection with **Text** on | Start a text |
+| Drag the text being typed | Move it |
 | Click inside the selection with **Steps** on | Put the next number |

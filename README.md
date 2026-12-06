@@ -24,7 +24,7 @@ A tiny screenshot tool for Windows: **PrtScn**, select an area, **Enter** copies
 
 The selection looks lit by a beam: a narrow cone of light comes from the nearest top corner of the screen, opens up the dimmed background a little and fades out past the selection.
 
-> **Status:** Windows 10 and 11, x64. Drawing tools: arrow, pen, rectangle, text, numbered steps, mosaic.
+> **Status:** Windows 10 and 11, x64. Drawing tools: arrow, pen, rectangle, numbered steps, mosaic (blocks or blur), text.
 
 ## Why Luch
 
