@@ -1,5 +1,16 @@
 # Changelog
 
+## v26.12.3
+
+Tooltips, new tool variants and a text you can move.
+
+- Panel buttons show a tooltip with the name and the shortcut; option buttons name their variant.
+- **Steps** come as circles or squares; **mosaic** as pixels or a blur. A mosaic drag along a line of text covers the whole line height.
+- Text being typed can be dragged to another place before it is done; the default text size is medium.
+- Thin arrows get a smaller head; the arrow icons have a filled head, the plain rectangle icon sharp corners.
+- The Text button sits right before the color; the size label goes above the selection, then beside it, and inside only when there is no room.
+- Clicking the "saved" notification opens Explorer with the file selected; the tray menu can turn on a notification on copy.
+
 ## v26.12.2
 
 Two new drawing tools: numbered steps and a mosaic.
