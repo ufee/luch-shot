@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/ufee/luch-shot/releases/latest"><img alt="Последний релиз" src="https://img.shields.io/github/v/release/ufee/luch-shot?style=flat-square&label=release&color=E11D1D"></a>
   <img alt="Windows 10 и 11, x64" src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-30343F?style=flat-square">
-  <img alt="Один exe около 0,6 МБ" src="https://img.shields.io/badge/exe-0.6%20MB-30343F?style=flat-square">
+  <img alt="Один exe около 0,7 МБ" src="https://img.shields.io/badge/exe-0.7%20MB-30343F?style=flat-square">
   <a href="LICENSE"><img alt="Лицензия MIT" src="https://img.shields.io/badge/license-MIT-30343F?style=flat-square"></a>
 </p>
 
@@ -28,7 +28,7 @@
 
 ## Почему Luch
 
-- **Лёгкий.** Один exe около 0,6 МБ: без установщика, служб, рантаймов и DLL. В простое занимает около 2 МБ своей памяти и не тратит процессор.
+- **Лёгкий.** Один exe около 0,7 МБ: без установщика, служб, рантаймов и DLL. В простое занимает около 2 МБ своей памяти и не тратит процессор.
 - **Мгновенный.** Экран снимается одним кадром в момент нажатия, до появления оверлея: в снимок попадает ровно то, что было на экране. Оверлей перерисовывает только изменившееся, луч считается около 4 мс на кадр.
 - **Без телеметрии.** Сетевого кода нет вовсе: ни аналитики, ни аккаунтов, ни облака, ни фоновых обновлений. Снимки остаются там, куда вы их сохранили или вставили.
 - **Безопасный.** Не нужны права администратора: Luch пишет только в профиль пользователя. Открытый код на Rust, выпуски собирает GitHub Actions из тега, контрольные суммы — в `SHA256SUMS.txt`.
@@ -57,7 +57,7 @@ scoop install luch/luch
 ## Стек
 
 - Rust, чистый Win32 через crate [`windows`](https://crates.io/crates/windows): GDI для снимка, GDI+ для панели
-- Без WebView, фреймворков и сети: release-exe около 0,6 МБ
+- Без WebView, фреймворков и сети: release-exe около 0,7 МБ
 
 ## Разработка
 
