@@ -10,9 +10,9 @@ Luch has no settings window yet. The tray menu turns the beam and autostart on a
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "color": "#E11D1D",
-  "save_dir": "%USERPROFILE%\\Downloads",
+  "save_dir": "",
   "filename_prefix": "luch",
   "autostart": true,
   "hotkey": "PrintScreen",
@@ -26,7 +26,7 @@ Luch has no settings window yet. The tray menu turns the beam and autostart on a
 | Key | Meaning |
 |---|---|
 | `color` | Current color, one of the ten palette colors |
-| `save_dir` | Where PNG files go. Environment variables like `%USERPROFILE%` are expanded. Empty means the system Downloads folder |
+| `save_dir` | Where PNG files go. Empty, the default, means the system Downloads folder: if it was moved, for example to `D:\Downloads`, files go there. Environment variables like `%USERPROFILE%` are expanded |
 | `filename_prefix` | File names are `<prefix>_YYYY-MM-DD_HH-MM-SS.png`; if the name is taken, `-1`, `-2` and so on are added |
 | `autostart` | Start with Windows, the same as the tray menu item |
 | `beam` | Draw the beam over the selection, the same as **Show beam** in the tray menu |
@@ -51,7 +51,7 @@ Edit the file while Luch is not running: it reads the file at start and rewrites
 | Config | `%APPDATA%\Luch\config.json` |
 | Log | `%LOCALAPPDATA%\Luch\luch.log`; past 1 MB it moves to `luch.1.log`, so at most about 2 MB |
 | Autostart | Value `Luch` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
-| Screenshots | `save_dir`, Downloads by default |
+| Screenshots | `save_dir`; by default the system Downloads folder |
 
 Luch never sends anything over the network. Screenshots stay where you save or paste them; the log has events and errors, not images.
 
