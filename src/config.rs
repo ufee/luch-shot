@@ -38,7 +38,7 @@ impl Default for Tools {
 }
 
 /// The config format written by this build; see `Config::migrate`.
-const CONFIG_VERSION: u32 = 2;
+const CONFIG_VERSION: u32 = 3;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
@@ -64,7 +64,7 @@ impl Default for Config {
         Config {
             version: CONFIG_VERSION,
             color: COLORS[1].into(),
-            save_dir: "%USERPROFILE%\\Downloads".into(),
+            save_dir: String::new(),
             filename_prefix: "luch".into(),
             autostart: true,
             hotkey: "PrintScreen".into(),
@@ -129,6 +129,16 @@ impl Config {
         if self.version < 2 && self.tools.text_size == 16 {
             // v26.12.3 made the medium text size the default: the old default moves to it
             self.tools.text_size = Tools::default().text_size;
+        }
+        if self.version < 3
+            && self
+                .save_dir
+                .trim()
+                .eq_ignore_ascii_case("%USERPROFILE%\\Downloads")
+        {
+            // the default save_dir is empty now: the system Downloads folder, which the
+            // user may have moved to another drive; the old default moves to it
+            self.save_dir.clear();
         }
         self.version = CONFIG_VERSION;
     }
@@ -236,11 +246,31 @@ mod tests {
     }
 
     #[test]
+    fn old_default_downloads_folder_moves_to_the_system_one_once() {
+        // the old default was written into every config; empty means the system
+        // Downloads folder, which the user may have moved
+        let old = r#"{ "version": 2, "save_dir": "%USERPROFILE%\\Downloads" }"#;
+        let cfg = Config::parse(old).unwrap();
+        assert_eq!(cfg.version, CONFIG_VERSION);
+        assert!(cfg.save_dir.is_empty());
+        // a folder set by hand stays
+        let by_hand = r#"{ "version": 2, "save_dir": "D:\\Shots" }"#;
+        assert_eq!(Config::parse(by_hand).unwrap().save_dir, "D:\\Shots");
+        // a current file keeps the path picked after the migration
+        let current = r#"{ "version": 3, "save_dir": "%USERPROFILE%\\Downloads" }"#;
+        assert_eq!(
+            Config::parse(current).unwrap().save_dir,
+            "%USERPROFILE%\\Downloads"
+        );
+    }
+
+    #[test]
     fn a_new_config_needs_no_migration() {
         let text = serde_json::to_string(&Config::default()).unwrap();
         let cfg = Config::parse(&text).unwrap();
         assert_eq!(cfg.version, CONFIG_VERSION);
         assert_eq!(cfg.tools.arrow_width, Tools::default().arrow_width);
+        assert!(cfg.save_dir.is_empty());
     }
 
     #[test]

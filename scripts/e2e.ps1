@@ -7,7 +7,6 @@ Set-Location $root
 
 $exe = Join-Path $root "target\debug\luch.exe"
 $log = Join-Path $env:LOCALAPPDATA "Luch\luch.log"
-$downloads = Join-Path $env:USERPROFILE "Downloads"
 
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
@@ -22,8 +21,31 @@ public class LuchInput {
   [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+  static extern int SHGetKnownFolderPath(ref Guid id, uint flags, IntPtr token, out IntPtr path);
+  public static string DownloadsFolder() {
+    var id = new Guid("374DE290-123F-4565-9164-39C4925E467B");
+    IntPtr p = IntPtr.Zero;
+    try {
+      SHGetKnownFolderPath(ref id, 0, IntPtr.Zero, out p);
+      return Marshal.PtrToStringUni(p);
+    } finally {
+      if (p != IntPtr.Zero) Marshal.FreeCoTaskMem(p);
+    }
+  }
 }
 "@
+
+# Where Luch saves PNGs: save_dir from the config when set, else the system Downloads folder
+function Get-DownloadsDir {
+    $cfgPath = Join-Path $env:APPDATA "Luch\config.json"
+    $cfg = $null
+    if (Test-Path $cfgPath) { $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json }
+    if ($cfg -and $cfg.save_dir -and $cfg.save_dir.Trim()) {
+        return [Environment]::ExpandEnvironmentVariables($cfg.save_dir.Trim())
+    }
+    return [LuchInput]::DownloadsFolder()
+}
 
 # UI geometry: the layout's logical pixels * screen scale
 $scale = [LuchInput]::GetDpiForSystem() / 96.0
@@ -191,8 +213,10 @@ Stop-Luch
 
 # --- T3: Ctrl+S -> file -------------------------------------------------------
 try {
-    $before = @(Get-ChildItem $downloads -Filter "luch_*.png" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
     Start-Luch
+    # the config is read after the start: Luch may have brought it to the current format
+    $downloads = Get-DownloadsDir
+    $before = @(Get-ChildItem $downloads -Filter "luch_*.png" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
     Drag $sx1 $sy1 $sx2 $sy2
     [LuchInput]::keybd_event(0x11, 0, 0, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 60
