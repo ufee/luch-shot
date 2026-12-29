@@ -1,5 +1,12 @@
 # Changelog
 
+## v26.12.4
+
+Smaller arrow heads and a capture that starts without a tool.
+
+- The arrow head is about a quarter smaller, same shape.
+- A new capture starts with no tool on: a drag selects the area or moves the selection. Picking a tool turns it on and remembers its variant for the next captures.
+
 ## v26.12.3
 
 Tooltips, new tool variants and a text you can move.
