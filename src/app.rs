@@ -1614,8 +1614,7 @@ impl App {
             return;
         }
         match Overlay::open(std::time::Instant::now(), self.cfg.beam) {
-            Ok(mut overlay) => {
-                overlay.tool = Tool::from_config(&self.cfg.tools.tool);
+            Ok(overlay) => {
                 let hwnd = overlay.hwnd;
                 self.overlay = Some(overlay);
                 unsafe {
@@ -1836,7 +1835,6 @@ impl App {
         let tool = overlay.options_tool;
         if let Some(variant) = tool.variants().get(index) {
             variant.apply(&mut self.cfg.tools);
-            self.cfg.tools.tool = tool.config_name().into();
             if let Err(e) = self.cfg.save() {
                 log::warn(&format!("конфиг: {e}"));
             }
@@ -1854,7 +1852,8 @@ impl App {
         overlay.close_popup();
     }
 
-    /// Selects the tool, or puts it down if it is already selected.
+    /// Selects the tool, or puts it down if it is already selected. The next capture
+    /// starts without a tool: a drag inside the selection moves it again.
     fn toggle_tool(&mut self, tool: Tool) {
         let Some(overlay) = self.overlay.as_mut() else {
             return;
@@ -1862,11 +1861,6 @@ impl App {
         overlay.commit_text();
         overlay.tool = (overlay.tool != Some(tool)).then_some(tool);
         overlay.mark_ui();
-        // the next capture starts with the same tool, or with none
-        self.cfg.tools.tool = overlay.tool.map_or("", Tool::config_name).into();
-        if let Err(e) = self.cfg.save() {
-            log::warn(&format!("конфиг: {e}"));
-        }
     }
 
     /// Removes the last shape (the "undo" button, Ctrl+Z).

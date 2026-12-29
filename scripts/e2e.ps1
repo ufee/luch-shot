@@ -20,6 +20,8 @@ public class LuchInput {
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, IntPtr e);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, IntPtr extra);
   [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
 }
 "@
 
@@ -65,6 +67,38 @@ function Start-Luch {
         throw "оверлей не открылся за 6 с"
     }
     Start-Sleep -Milliseconds 250
+}
+
+# Opens the next capture in the running Luch process, as the tray icon and PrtScn do.
+function Request-Capture {
+    $h = [LuchInput]::FindWindow("LuchMain", [NullString]::Value)
+    if ($h -eq [IntPtr]::Zero) { throw "окно LuchMain не найдено" }
+    $before = (Get-Content $log -ErrorAction SilentlyContinue | Measure-Object).Count
+    # WM_APP_CAPTURE = WM_APP + 1
+    [LuchInput]::PostMessage($h, 0x8001, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    if (-not (Wait-Log -Pattern "оверлей открыт" -FromIndex $before)) {
+        throw "оверлей не открылся за 6 с"
+    }
+    Start-Sleep -Milliseconds 250
+}
+
+# A borderless topmost window of a solid color at screen pixels (x, y, w, h): a known
+# background for pixel checks. The overlay covers it while a capture is open.
+function Show-Block {
+    param([int]$X, [int]$Y, [int]$W, [int]$H, [string]$Hex)
+    $f = New-Object System.Windows.Forms.Form
+    $f.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
+    $f.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
+    # the script is DPI-unaware: place it in logical pixels
+    $f.Location = New-Object System.Drawing.Point([int][math]::Round($X / $scale), [int][math]::Round($Y / $scale))
+    $f.Size = New-Object System.Drawing.Size([int][math]::Round($W / $scale), [int][math]::Round($H / $scale))
+    $f.BackColor = [System.Drawing.ColorTranslator]::FromHtml($Hex)
+    $f.ShowInTaskbar = $false
+    $f.TopMost = $true
+    $f.Show()
+    $f.Refresh()
+    [System.Windows.Forms.Application]::DoEvents()
+    return $f
 }
 
 function Drag {
@@ -543,6 +577,47 @@ try {
     }
 } catch {
     $results += "T18 перенос текста: FAIL — $_"
+}
+Stop-Luch
+[System.IO.File]::WriteAllText($cfgPath, $cfgText)
+
+# --- T19: a new capture starts without a tool -------------------------------------------
+# The arrow drawn in capture 1 is not carried into capture 2 opened in the same process:
+# it has no tool on, so a drag inside the selection moves it by 60 x 40 instead of
+# drawing. On a cyan field with a magenta marker, the moved picture shows the marker at
+# its top left (20, 20) and cyan where an arrow's midpoint would be (90, 80).
+try {
+    $bg = Show-Block $sx1 $sy1 ($sx2 - $sx1 + 60) ($sy2 - $sy1 + 40) "#00C8FF"
+    $mark = Show-Block ($sx1 + 70) ($sy1 + 50) 30 30 "#FF00FF"
+    $mark.BringToFront()
+    [System.Windows.Forms.Application]::DoEvents()
+    Start-Sleep -Milliseconds 300
+    Start-Luch
+    Pick-Tool 0
+    Drag ($sx1 + 60) ($sy1 + 60) ($sx1 + 130) ($sy1 + 100)
+    Press 0x1B
+    $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
+    $carried = $cfg.tools.PSObject.Properties.Name -contains "tool"
+    & powershell.exe -NoProfile -STA -Command "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::Clear()" | Out-Null
+    Request-Capture
+    Drag $sx1 $sy1 $sx2 $sy2
+    Drag ($sx1 + 60) ($sy1 + 60) ($sx1 + 120) ($sy1 + 100)
+    Press 0x0D
+    Start-Sleep -Milliseconds 500
+    $size = (Clipboard-ImageSize).Trim()
+    $corner = Clipboard-Pixel 20 20
+    $mid = Clipboard-Pixel 90 80
+    $results += if (-not $carried -and $size -eq "$($sx2 - $sx1)x$($sy2 - $sy1)" -and $corner -eq "FF00FF" -and $mid -eq "00C8FF") {
+        "T19 без инструмента: OK — новый захват двигает выделение ($size), стрелки нет"
+    } else {
+        "T19 без инструмента: FAIL — ключ tool: $carried, размер '$size', угол #$corner (ждали FF00FF), середина #$mid (ждали 00C8FF)"
+    }
+} catch {
+    $results += "T19 без инструмента: FAIL — $_"
+} finally {
+    foreach ($f in @($mark, $bg)) {
+        if ($f) { $f.Close(); $f.Dispose() }
+    }
 }
 Stop-Luch
 [System.IO.File]::WriteAllText($cfgPath, $cfgText)

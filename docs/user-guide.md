@@ -21,9 +21,9 @@ From left to right: arrow, pen, rectangle, steps, mosaic, text, color, undo, sav
 
 ## Drawing
 
-Click a tool in the panel: the button stays lit and the cursor changes inside the selection, an I-beam for the text, a crosshair for the others. Every tool takes the current color; sizes come from `tools` in the [settings](settings.md).
+A new capture starts with no tool on: a drag selects the area or moves the selection. Click a tool in the panel: the button stays lit and the cursor changes inside the selection, an I-beam for the text, a crosshair for the others. Every tool takes the current color; sizes come from `tools` in the [settings](settings.md).
 
-A right click on a tool opens its options above the panel (below it, when the panel is above the selection): arrow or line, each 2 or 4 pixels thick; pen 2, 4 or 8; rectangle, rounded rectangle or ellipse; steps in circles or squares; mosaic as blocks or a blur; text 16, 24 (the default) or 36. A pick turns the tool on and is remembered; a text size picked while typing resizes that text. **Esc** or another right click closes the options.
+A right click on a tool opens its options above the panel (below it, when the panel is above the selection): arrow or line, each 2 or 4 pixels thick; pen 2, 4 or 8; rectangle, rounded rectangle or ellipse; steps in circles or squares; mosaic as blocks or a blur; text 16, 24 (the default) or 36. A pick turns the tool on, and its look is remembered for the next captures; a text size picked while typing resizes that text. **Esc** or another right click closes the options.
 
 - **Arrow**: drag from where the arrow starts to where it points; the head lands under the cursor.
 - **Pen**: drag to draw a free line.

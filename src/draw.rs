@@ -97,26 +97,6 @@ impl Tool {
         }
     }
 
-    /// The `tools.tool` value of the tool.
-    pub fn config_name(self) -> &'static str {
-        match self {
-            Tool::Arrow => "arrow",
-            Tool::Pen => "pen",
-            Tool::Rect => "rect",
-            Tool::Text => "text",
-            Tool::Steps => "steps",
-            Tool::Mosaic => "mosaic",
-        }
-    }
-
-    /// The tool a `tools.tool` value names; empty or unknown: none.
-    pub fn from_config(value: &str) -> Option<Tool> {
-        let value = value.trim();
-        Tool::ALL
-            .into_iter()
-            .find(|t| t.config_name().eq_ignore_ascii_case(value))
-    }
-
     pub fn from_button(index: usize) -> Option<Tool> {
         Tool::ALL.into_iter().find(|t| t.button() == index)
     }
@@ -261,7 +241,7 @@ const HEAD_LEN: f32 = 6.0;
 const HEAD_HALF: f32 = 3.2;
 
 /// The head unit per pixel of stroke width.
-const HEAD_SCALE: f32 = 0.87;
+const HEAD_SCALE: f32 = 0.65;
 
 /// The size unit of an arrow head: in step with the stroke width, so the thin arrow
 /// gets a smaller head than the thick one and both scale with the DPI.
@@ -1123,17 +1103,6 @@ mod tests {
         assert_eq!(shape.text_value(), Some("ab\ncd"));
         assert!((mid(&shape) - before).abs() <= 1.0);
         assert!(matches!(shape, Shape::Text { size, .. } if size == 36.0));
-    }
-
-    #[test]
-    fn remembered_tool_round_trips_through_the_config() {
-        for tool in Tool::ALL {
-            assert_eq!(Tool::from_config(tool.config_name()), Some(tool));
-        }
-        assert_eq!(Tool::from_config(" Pen "), Some(Tool::Pen));
-        assert_eq!(Tool::from_config("Mosaic"), Some(Tool::Mosaic));
-        assert_eq!(Tool::from_config(""), None);
-        assert_eq!(Tool::from_config("brush"), None);
     }
 
     #[test]

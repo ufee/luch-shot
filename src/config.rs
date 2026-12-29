@@ -9,8 +9,6 @@ pub const COLORS: [&str; 10] = [
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Tools {
-    /// The drawing tool picked last; a new capture starts with it. Empty: none.
-    pub tool: String,
     pub shape: String,
     pub pencil_width: u8,
     pub arrow_width: u8,
@@ -27,7 +25,6 @@ pub struct Tools {
 impl Default for Tools {
     fn default() -> Self {
         Tools {
-            tool: String::new(),
             shape: "rect".into(),
             pencil_width: 2,
             arrow_width: 3,
@@ -244,5 +241,18 @@ mod tests {
         let cfg = Config::parse(&text).unwrap();
         assert_eq!(cfg.version, CONFIG_VERSION);
         assert_eq!(cfg.tools.arrow_width, Tools::default().arrow_width);
+    }
+
+    #[test]
+    fn a_tool_remembered_by_an_older_version_is_ignored() {
+        // v26.12.1..v26.12.3 opened a new capture with the last tool; the key is gone now
+        let old = r#"{ "version": 2, "tools": { "tool": "arrow", "arrow_width": 4 } }"#;
+        let cfg = Config::parse(old).unwrap();
+        assert_eq!(cfg.tools.arrow_width, 4);
+        assert!(
+            !serde_json::to_string(&cfg.tools)
+                .unwrap()
+                .contains("\"tool\"")
+        );
     }
 }

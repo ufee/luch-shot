@@ -19,7 +19,7 @@
   "copy_after_capture": false,
   "beam": true,
   "notify_copy": false,
-  "tools": { "tool": "", "shape": "rect", "pencil_width": 2, "arrow_width": 3, "arrow_head": true, "rect_width": 3, "text_size": 24, "step_shape": "circle", "mosaic": "pixel" }
+  "tools": { "shape": "rect", "pencil_width": 2, "arrow_width": 3, "arrow_head": true, "rect_width": 3, "text_size": 24, "step_shape": "circle", "mosaic": "pixel" }
 }
 ```
 
@@ -32,7 +32,6 @@
 | `beam` | Рисовать луч над выделением, то же, что «Показывать луч» в меню трея |
 | `notify_copy` | Уведомление трея после копирования в буфер обмена, то же, что «Уведомлять при копировании» в меню трея |
 | `version` | Формат файла, его ведёт Luch; руками не менять |
-| `tools.tool` | Последний выбранный инструмент, с ним открывается следующий снимок: `arrow`, `pen`, `rect`, `text`, `steps`, `mosaic` или пусто — без инструмента |
 | `tools.arrow_width`, `tools.pencil_width`, `tools.rect_width` | Толщина стрелки, карандаша и прямоугольника в логических пикселях, от 1 до 16 |
 | `tools.arrow_head` | Стрелка рисуется с наконечником; `false` превращает её в простую линию |
 | `tools.shape` | Контур прямоугольника: `rect`, `round` (скруглённые углы) или `ellipse` |

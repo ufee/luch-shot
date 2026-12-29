@@ -19,7 +19,7 @@ Luch has no settings window yet. The tray menu turns the beam and autostart on a
   "copy_after_capture": false,
   "beam": true,
   "notify_copy": false,
-  "tools": { "tool": "", "shape": "rect", "pencil_width": 2, "arrow_width": 3, "arrow_head": true, "rect_width": 3, "text_size": 24, "step_shape": "circle", "mosaic": "pixel" }
+  "tools": { "shape": "rect", "pencil_width": 2, "arrow_width": 3, "arrow_head": true, "rect_width": 3, "text_size": 24, "step_shape": "circle", "mosaic": "pixel" }
 }
 ```
 
@@ -32,7 +32,6 @@ Luch has no settings window yet. The tray menu turns the beam and autostart on a
 | `beam` | Draw the beam over the selection, the same as **Show beam** in the tray menu |
 | `notify_copy` | A tray notification after a copy to the clipboard, the same as **Notify on copy** in the tray menu |
 | `version` | Format of the file, Luch keeps it; do not change it by hand |
-| `tools.tool` | The drawing tool picked last, a new capture starts with it: `arrow`, `pen`, `rect`, `text`, `steps`, `mosaic` or empty for none |
 | `tools.arrow_width`, `tools.pencil_width`, `tools.rect_width` | Thickness of the arrow, the pen and the rectangle in logical pixels, 1 to 16 |
 | `tools.arrow_head` | The arrow tool draws a head; `false` makes it a plain line |
 | `tools.shape` | Outline of the rectangle tool: `rect`, `round` (rounded corners) or `ellipse` |
