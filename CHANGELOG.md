@@ -1,5 +1,11 @@
 # Changelog
 
+## v26.12.5
+
+Screenshots go to the system Downloads folder, even when it is moved.
+
+- PNG files go to the system Downloads folder by default, so a folder moved to another drive, for example `D:\Downloads`, is followed. The default `save_dir` in the config is empty now; an existing config with the old default `%USERPROFILE%\Downloads` moves to it, a folder set by hand stays.
+
 ## v26.12.4
 
 Smaller arrow heads and a capture that starts without a tool.
